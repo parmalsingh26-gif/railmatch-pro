@@ -1,0 +1,224 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Users,
+  Activity,
+  ShieldCheck,
+  Map,
+  ArrowRight,
+  FileText,
+  Sparkles,
+  TrendingUp,
+  Search,
+  Settings,
+} from 'lucide-react';
+import { useUser } from '../context/UserContext';
+import { apiFetch, escapeHtml, openPrintableDocument } from '../lib/api';
+import { getPayLevelLabel } from '../data/railwayMasterData';
+
+export default function Dashboard({ onNavigate }: { onNavigate: (tab: string) => void }) {
+  const { user, transferRequest } = useUser();
+  const [stats, setStats] = useState({
+    activeRequests: 0,
+    verifiedUsers: 0,
+    connectionsAccepted: 0,
+    zonesCovered: 18,
+    source: 'loading',
+  });
+  const [insights, setInsights] = useState<any>(null);
+
+  useEffect(() => {
+    apiFetch('/api/stats').then(({ ok, data }) => {
+      if (ok && data) setStats(data);
+    });
+    apiFetch('/api/analytics/insights').then(({ ok, data }) => {
+      if (ok && data) setInsights(data);
+    });
+  }, []);
+
+  const handlePrintNOC = () => {
+    if (!user) return;
+    const html = `
+      <h1>Application for Mutual Transfer (IREM Vol-I Para 226)</h1>
+      <div class="row"><span class="label">1. Name of Employee:</span> ${escapeHtml(user.name)}</div>
+      <div class="row"><span class="label">2. HRMS ID:</span> ${escapeHtml(user.hrmsId)}</div>
+      <div class="row"><span class="label">3. Category / Medical:</span> ${escapeHtml(transferRequest?.category || 'UR')} / ${escapeHtml(user.medicalCategory || 'B1')}</div>
+      <div class="row"><span class="label">4. Present Posting:</span> ${escapeHtml(transferRequest?.station || '-')}, ${escapeHtml(transferRequest?.division || '-')} Division, ${escapeHtml(transferRequest?.zone || '-')}</div>
+      <div class="row"><span class="label">5. Department & Post:</span> ${escapeHtml(transferRequest?.department || '-')} — ${escapeHtml(transferRequest?.post || '-')} (${escapeHtml(getPayLevelLabel(transferRequest?.gradePay || ''))})</div>
+      <div class="row"><span class="label">6. Wanted Zones:</span> ${escapeHtml((transferRequest?.wantedZones || []).join(', ') || '-')}</div>
+      <div class="box">
+        <strong>Declaration (RBE 131/2017 & 08/2019):</strong><br/>
+        I hereby declare that I am willing to go on mutual transfer with __________________________ (HRMS ID: ______________) on my own request. I unconditionally accept bottom seniority in the receiving unit and acknowledge that withdrawal after issue of transfer orders is strictly prohibited.
+      </div>
+      <div class="footer">
+        <div>Date: ${escapeHtml(new Date().toLocaleDateString('en-IN'))}</div>
+        <div>Signature of Employee</div>
+      </div>
+    `;
+    openPrintableDocument(`Mutual Transfer Application - ${user.hrmsId}`, html);
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Welcome Banner */}
+      <div className="bg-gradient-to-r from-blue-600 via-indigo-600 to-indigo-700 rounded-2xl p-6 sm:p-8 text-white shadow-lg relative overflow-hidden">
+        <div className="relative z-10">
+          <h2 className="text-2xl sm:text-3xl font-black mb-2">
+            Namaste, {(user?.name || 'Employee').split(' ')[0]}
+          </h2>
+          <p className="text-blue-100 max-w-xl text-sm sm:text-base">
+            {user?.isVerified
+              ? 'Your HRMS profile is verified. Explore direct (2-way) and chain (3-way / 4-way) mutual transfer matches validated under IREM Vol-I Para 226.'
+              : 'Your transfer request is live. Keep qualifications, medical class & wanted zones updated for accurate IREM rule matching.'}
+          </p>
+          <div className="flex flex-wrap gap-3 mt-6">
+            <button
+              onClick={() => onNavigate('matchmaker')}
+              className="bg-white text-blue-700 px-5 py-2.5 rounded-xl font-bold shadow-sm hover:bg-blue-50 transition-colors flex items-center gap-2 text-sm"
+            >
+              View AI Matches <ArrowRight size={16} />
+            </button>
+            <button
+              onClick={() => onNavigate('search')}
+              className="bg-blue-500/30 border border-white/30 text-white px-5 py-2.5 rounded-xl font-bold hover:bg-blue-500/40 transition-colors flex items-center gap-2 text-sm"
+            >
+              <Search size={16} /> Search Partners
+            </button>
+          </div>
+        </div>
+        <div className="absolute right-0 top-0 opacity-10 pointer-events-none hidden sm:block">
+          <Users size={220} className="-mt-8 -mr-8" />
+        </div>
+      </div>
+
+      {/* Live Stats Grid */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+        <StatCard icon={Users} title="Active Requests" value={stats.activeRequests.toLocaleString()} color="text-blue-600" bg="bg-blue-100" />
+        <StatCard icon={ShieldCheck} title="Verified Employees" value={stats.verifiedUsers.toLocaleString()} color="text-emerald-600" bg="bg-emerald-100" />
+        <StatCard icon={Activity} title="Connected Pairs" value={stats.connectionsAccepted.toLocaleString()} color="text-purple-600" bg="bg-purple-100" />
+        <StatCard icon={Map} title="Zones Covered" value={String(stats.zonesCovered || 18)} color="text-amber-600" bg="bg-amber-100" />
+      </div>
+
+      {stats.source === 'offline' && (
+        <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-sm text-amber-800 font-medium">
+          Database is currently disconnected. Live counts and matches will appear automatically once MongoDB (`MONGODB_URI`) is connected.
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className="lg:col-span-2 space-y-6">
+          {/* Active Transfer Profile */}
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800 flex justify-between items-center">
+              <h3 className="font-bold text-slate-800 dark:text-white">Your Active Transfer Profile</h3>
+              <button
+                onClick={() => onNavigate('profile')}
+                className="text-xs font-bold text-blue-600 hover:underline"
+              >
+                Edit Profile
+              </button>
+            </div>
+            <div className="p-6">
+              {transferRequest ? (
+                <div className="flex flex-col md:flex-row gap-4">
+                  <div className="flex-1 bg-slate-50 dark:bg-slate-800 p-4 rounded-xl border border-slate-100 dark:border-slate-700">
+                    <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">Current Posting</div>
+                    <div className="font-bold text-slate-800 dark:text-white">{transferRequest.zone}</div>
+                    <div className="text-slate-600 dark:text-slate-300 text-sm mt-0.5">
+                      {transferRequest.division} Division • {transferRequest.station}
+                    </div>
+                    <div className="text-slate-500 dark:text-slate-400 text-xs mt-2">
+                      {transferRequest.department} — {transferRequest.post} • {getPayLevelLabel(transferRequest.gradePay)}
+                    </div>
+                  </div>
+                  <div className="flex-1 bg-blue-50 dark:bg-blue-950/40 p-4 rounded-xl border border-blue-100 dark:border-blue-900/50">
+                    <div className="text-[11px] font-bold text-blue-500 uppercase tracking-wider mb-2">Wanted Zones</div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(transferRequest.wantedZones || []).map((z) => (
+                        <span key={z} className="bg-blue-100 dark:bg-blue-900/60 text-blue-700 dark:text-blue-200 text-xs px-2.5 py-1 rounded-lg font-semibold">
+                          {z}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="text-slate-500 text-sm">
+                  No active transfer request yet. Update your posting and preferences in My Profile.
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Live Insights Panel */}
+          <div className="bg-gradient-to-r from-indigo-50 to-purple-50 dark:from-indigo-950/40 dark:to-purple-950/40 rounded-2xl border border-indigo-100 dark:border-indigo-900/50 shadow-sm p-6">
+            <div className="flex items-center justify-between mb-4">
+              <div className="flex items-center gap-2">
+                <Sparkles className="text-indigo-600" size={20} />
+                <h3 className="font-bold text-indigo-900 dark:text-indigo-200">Live Match Insights</h3>
+              </div>
+              <button onClick={() => onNavigate('suggestions')} className="text-xs font-bold text-indigo-600 hover:underline">
+                View Full Report
+              </button>
+            </div>
+            <div className="bg-white dark:bg-slate-900 p-4 rounded-xl shadow-xs border border-indigo-100/70 dark:border-slate-800 flex gap-3 items-start">
+              <TrendingUp className="text-emerald-500 shrink-0 mt-0.5" size={18} />
+              <div>
+                <div className="font-bold text-slate-800 dark:text-white text-sm">
+                  {insights?.directMutualCount > 0
+                    ? `${insights.directMutualCount} Potential Direct Mutual Match(es) Found`
+                    : `${insights?.demandForMyZone ?? 0} Employee(s) Seeking Your Zone`}
+                </div>
+                <p className="text-slate-600 dark:text-slate-300 text-xs mt-1 leading-relaxed">
+                  {insights?.recommendations?.[0] ||
+                    'Select multiple adjacent zones and verify your qualifications to maximize 2-way & 3-way chain matches.'}
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Quick Actions */}
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-6 h-fit">
+          <h3 className="font-bold text-slate-800 dark:text-white mb-4">Quick Actions</h3>
+          <div className="space-y-2.5">
+            <QuickAction icon={FileText} title="Print Mutual NOC Form" desc="Official Para 226 draft PDF" onClick={handlePrintNOC} />
+            <QuickAction icon={Settings} title="Update Preferences" desc="Change wanted zones & cadre" onClick={() => onNavigate('profile')} />
+            <QuickAction icon={ShieldCheck} title="What-If Rule Simulator" desc="Test IREM reversion & roster" onClick={() => onNavigate('rules')} />
+            <QuickAction icon={Map} title="All-India Zone Demand" desc="18 zones live supply/demand" onClick={() => onNavigate('heatmap')} />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function StatCard({ icon: Icon, title, value, color, bg }: any) {
+  return (
+    <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs flex items-center gap-4">
+      <div className={`${bg} ${color} w-11 h-11 rounded-xl flex items-center justify-center shrink-0`}>
+        <Icon size={22} />
+      </div>
+      <div className="min-w-0">
+        <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 truncate">{title}</div>
+        <div className="text-xl sm:text-2xl font-black text-slate-800 dark:text-white">{value}</div>
+      </div>
+    </div>
+  );
+}
+
+function QuickAction({ icon: Icon, title, desc, onClick }: any) {
+  return (
+    <button
+      onClick={onClick}
+      className="w-full flex items-center gap-3 p-3 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-blue-500 hover:bg-blue-50 dark:hover:bg-blue-950/30 transition-colors text-left group"
+    >
+      <div className="bg-slate-100 dark:bg-slate-800 p-2 rounded-lg group-hover:bg-blue-100 group-hover:text-blue-600 transition-colors">
+        <Icon size={18} />
+      </div>
+      <div className="min-w-0">
+        <div className="font-semibold text-sm text-slate-800 dark:text-white truncate">{title}</div>
+        <div className="text-xs text-slate-500 dark:text-slate-400 truncate">{desc}</div>
+      </div>
+    </button>
+  );
+}

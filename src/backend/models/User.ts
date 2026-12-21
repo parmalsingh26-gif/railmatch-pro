@@ -1,0 +1,82 @@
+import mongoose, { Document, Schema } from 'mongoose';
+import { MEDICAL_CATEGORIES, RECRUITMENT_TYPES, SOCIAL_CATEGORIES, type MedicalCategory, type RecruitmentType, type SocialCategory } from '../../data/railwayMasterData';
+
+export interface IUser extends Document {
+  hrmsId: string;
+  name: string;
+  mobile: string;
+  password?: string;
+  status: 'Pending Verification' | 'Verified' | 'Suspended' | 'Imported';
+  role: 'user' | 'admin';
+  initialAppointment?: {
+    date?: Date;
+    gradePay?: string;
+    post?: string;
+    department?: string;
+  };
+  educationalQualifications: string[];
+  recruitmentType?: RecruitmentType;
+  medicalCategory?: MedicalCategory;
+  appointedAgainstCategory?: SocialCategory;
+  isPwBD: boolean;
+  spouseGround: boolean;
+  hasQuarters: boolean;
+  hasPendingVigilanceOrDAR: boolean;
+  previousMutualTransferDate?: Date | null;
+  isVerified: boolean;
+  lastLoginAt?: Date;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const userSchema = new Schema<IUser>(
+  {
+    hrmsId: { type: String, required: true, unique: true, uppercase: true, trim: true, index: true },
+    name: { type: String, required: true, trim: true },
+    mobile: { type: String, required: true, trim: true },
+    password: { type: String, select: false },
+    status: {
+      type: String,
+      enum: ['Pending Verification', 'Verified', 'Suspended', 'Imported'],
+      default: 'Pending Verification',
+      index: true,
+    },
+    role: { type: String, enum: ['user', 'admin'], default: 'user', index: true },
+    initialAppointment: {
+      date: { type: Date },
+      gradePay: { type: String },
+      post: { type: String },
+      department: { type: String },
+    },
+    educationalQualifications: [{ type: String }],
+    recruitmentType: {
+      type: String,
+      enum: RECRUITMENT_TYPES,
+      default: 'Direct Recruitment (RRB/RRC)',
+    },
+    medicalCategory: {
+      type: String,
+      enum: MEDICAL_CATEGORIES,
+      default: 'B1',
+    },
+    appointedAgainstCategory: {
+      type: String,
+      enum: SOCIAL_CATEGORIES,
+    },
+    isPwBD: { type: Boolean, default: false },
+    spouseGround: { type: Boolean, default: false },
+    hasQuarters: { type: Boolean, default: false },
+    hasPendingVigilanceOrDAR: { type: Boolean, default: false },
+    previousMutualTransferDate: { type: Date, default: null },
+    isVerified: { type: Boolean, default: false },
+    lastLoginAt: { type: Date },
+  },
+  {
+    timestamps: true,
+  }
+);
+
+userSchema.index({ createdAt: -1 });
+userSchema.index({ status: 1, isVerified: 1 });
+
+export const User = mongoose.model<IUser>('User', userSchema);
