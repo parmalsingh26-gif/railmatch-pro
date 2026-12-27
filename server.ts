@@ -182,9 +182,22 @@ async function startServer() {
     res.status(404).json({ message: 'API endpoint not found.' });
   });
 
+  // Resolve canonical public origin (never leak localhost URLs on live custom domains)
+  function resolvePublicBaseUrl(req: express.Request): string {
+    const envUrl = ENV.APP_URL.replace(/\/$/, '');
+    const isLocalEnv = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(envUrl);
+    if (envUrl && !isLocalEnv) return envUrl;
+    const rawHost = String(req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim();
+    if (rawHost && !/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(rawHost)) {
+      const proto = String(req.get('x-forwarded-proto') || req.protocol || 'https').split(',')[0].trim();
+      return `${proto}://${rawHost}`.replace(/\/$/, '');
+    }
+    return envUrl || 'https://irmutual.in';
+  }
+
   // Dynamic SEO: robots.txt & sitemap.xml (110+ canonical URLs for Google Search Console)
-  app.get('/robots.txt', (_req, res) => {
-    const base = ENV.APP_URL.replace(/\/$/, '');
+  app.get('/robots.txt', (req, res) => {
+    const base = resolvePublicBaseUrl(req);
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
     res.send(
       [
@@ -198,14 +211,15 @@ async function startServer() {
     );
   });
 
-  app.get('/sitemap.xml', (_req, res) => {
-    const cachedXml = cache.get<string>('seo:sitemap');
+  app.get('/sitemap.xml', (req, res) => {
+    const base = resolvePublicBaseUrl(req);
+    const cacheKey = `seo:sitemap:${base}`;
+    const cachedXml = cache.get<string>(cacheKey);
     if (cachedXml) {
       res.setHeader('Content-Type', 'application/xml; charset=utf-8');
       return res.send(cachedXml);
     }
 
-    const base = ENV.APP_URL.replace(/\/$/, '');
     const today = new Date().toISOString().slice(0, 10);
     const urls: Array<{ loc: string; priority: string; changefreq: string }> = [
       ...STATIC_SEO_PATHS.map((p) => ({
@@ -242,7 +256,7 @@ async function startServer() {
       )
       .join('\n')}\n</urlset>`;
 
-    cache.set('seo:sitemap', xml, 600_000);
+    cache.set(cacheKey, xml, 600_000);
     res.setHeader('Content-Type', 'application/xml; charset=utf-8');
     return res.send(xml);
   });
