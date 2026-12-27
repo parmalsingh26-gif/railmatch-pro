@@ -17,6 +17,7 @@ import {
   SEO_POSTS,
   SEO_ZONES,
   STATIC_SEO_PATHS,
+  resolveSeoMetadataForPath,
 } from './src/data/seoData';
 
 // Routes
@@ -307,21 +308,68 @@ async function startServer() {
       }
     };
 
-    app.get('*', async (_req, res) => {
+    const escAttr = (val: string) =>
+      String(val || '')
+        .replace(/&/g, '&amp;')
+        .replace(/"/g, '&quot;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+
+    app.get('*', async (req, res) => {
       const rawHtml = getIndexHtml();
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       if (!rawHtml) return res.sendFile(indexPath);
+
+      const base = resolvePublicBaseUrl(req);
+      const seo = resolveSeoMetadataForPath(req.path);
+      const canonicalUrl = `${base}${seo.canonicalPath === '/' ? '/' : seo.canonicalPath}`;
+      const safeTitle = escAttr(seo.title);
+      const safeDesc = escAttr(seo.description);
+      const safeUrl = escAttr(canonicalUrl);
+
+      let html = rawHtml
+        .replace(/<title>[\s\S]*?<\/title>/i, `<title>${safeTitle}</title>`)
+        .replace(
+          /<link\s+rel="canonical"\s+href="[^"]*"\s*\/?>/i,
+          `<link rel="canonical" href="${safeUrl}" />`
+        )
+        .replace(
+          /<meta\s+name="description"\s+content="[^"]*"\s*\/?>/i,
+          `<meta name="description" content="${safeDesc}" />`
+        )
+        .replace(
+          /<meta\s+property="og:url"\s+content="[^"]*"\s*\/?>/i,
+          `<meta property="og:url" content="${safeUrl}" />`
+        )
+        .replace(
+          /<meta\s+property="og:title"\s+content="[^"]*"\s*\/?>/i,
+          `<meta property="og:title" content="${safeTitle}" />`
+        )
+        .replace(
+          /<meta\s+property="og:description"\s+content="[^"]*"\s*\/?>/i,
+          `<meta property="og:description" content="${safeDesc}" />`
+        )
+        .replace(
+          /<meta\s+name="twitter:title"\s+content="[^"]*"\s*\/?>/i,
+          `<meta name="twitter:title" content="${safeTitle}" />`
+        )
+        .replace(
+          /<meta\s+name="twitter:description"\s+content="[^"]*"\s*\/?>/i,
+          `<meta name="twitter:description" content="${safeDesc}" />`
+        );
+
       const cfg = await getSiteConfig();
       const verifyCode = (ENV.GOOGLE_SITE_VERIFICATION || cfg.googleSiteVerification || '').trim();
       const safeCode = verifyCode.replace(/[^a-zA-Z0-9_-]/g, '');
-      const injected = safeCode
-        ? rawHtml.replace(
-            '</head>',
-            `  <meta name="google-site-verification" content="${safeCode}" />\n  </head>`
-          )
-        : rawHtml;
+      if (safeCode && !html.includes('name="google-site-verification"')) {
+        html = html.replace(
+          '</head>',
+          `  <meta name="google-site-verification" content="${safeCode}" />\n  </head>`
+        );
+      }
+
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
-      res.send(injected);
+      res.send(html);
     });
   }
 

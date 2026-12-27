@@ -34,6 +34,7 @@ import {
 import ExploreHome from './components/ExploreHome';
 import NotificationsCenter from './components/NotificationsCenter';
 import AIChatbot from './components/AIChatbot';
+import { BrandLogo } from './components/ui/BrandLogo';
 import { SmoothScrollProvider } from './components/ui/SmoothScrollProvider';
 import { CommandSearchModal } from './components/ui/CommandSearchModal';
 import { UserProvider, useUser } from './context/UserContext';
@@ -41,11 +42,8 @@ import { apiFetch } from './lib/api';
 import { t } from './lib/i18n';
 import { cn } from './lib/cn';
 import {
-  SEO_CORRIDORS,
-  SEO_DIVISIONS,
-  SEO_POSTS,
-  SEO_ZONES,
   STATIC_SEO_PATHS,
+  resolveSeoMetadataForPath,
 } from './data/seoData';
 
 const Dashboard = lazy(() => import('./components/Dashboard'));
@@ -64,81 +62,15 @@ const ZoneDemandHeatmap = lazy(() => import('./components/ZoneDemandHeatmap'));
 const FormsProformaStudio = lazy(() => import('./components/FormsProformaStudio'));
 const AdminPanel = lazy(() => import('./components/AdminPanel'));
 const ArchitectureDocs = lazy(() => import('./components/ArchitectureDocs'));
+const LegalPages = lazy(() => import('./components/LegalPages'));
 
 function resolveSeoPath(pathname: string): {
   tab: string;
   query?: string;
   title?: string;
   description?: string;
-} | null {
-  const clean = pathname.replace(/\/+$/, '') || '/';
-  const staticHit = STATIC_SEO_PATHS.find((s) => s.path === clean);
-  if (staticHit) {
-    const titleMap: Record<string, string> = {
-      explore: 'IRMutual (irmutual.in) — Indian Railways Mutual Transfer Portal (All 18 Zones)',
-      search: 'Transfer Directory — Search Indian Railways Mutual Transfer Listings | IRMutual',
-      matchmaker: '2-Way, 3-Way & 4-Way Mutual Transfer Matches | IRMutual',
-      heatmap: 'Live Zone Demand Analytics — All 18 Indian Railways Zones | IRMutual',
-      forms: 'Mutual Transfer Annexure-A Proforma PDF & Official Forms Studio | IRMutual',
-      guide: 'IREM Vol-I Para 226 Mutual Transfer Rules & Circulars | IRMutual',
-      rules: 'Mutual Transfer Eligibility Checker (IREM Para 226) | IRMutual',
-    };
-    return { tab: staticHit.tab, title: titleMap[staticHit.tab] };
-  }
-
-  const mZone = clean.match(/^\/transfers\/zone\/([^/]+)$/);
-  if (mZone) {
-    const hit = SEO_ZONES.find((z) => z.slug === mZone[1]);
-    if (hit) {
-      return {
-        tab: 'explore',
-        query: hit.name,
-        title: `${hit.name} (${hit.code}) Mutual Transfer — Listings & 3-Way Chains | IRMutual`,
-        description: `Find active ${hit.name} (${hit.code}) mutual transfer partners, nearby divisions, 3-way chains & downloadable Annexure-A PDF proformas.`,
-      };
-    }
-  }
-
-  const mDiv = clean.match(/^\/transfers\/division\/([^/]+)$/);
-  if (mDiv) {
-    const hit = SEO_DIVISIONS.find((d) => d.slug === mDiv[1]);
-    if (hit) {
-      return {
-        tab: 'explore',
-        query: hit.name,
-        title: `${hit.name} Division (${hit.zoneCode}) Mutual Transfer Partners | IRMutual`,
-        description: `Search verified ${hit.name} Division mutual transfer requests, nearby divisions & 3-way transfer chains under IREM Para 226.`,
-      };
-    }
-  }
-
-  const mPost = clean.match(/^\/transfers\/post\/([^/]+)$/);
-  if (mPost) {
-    const hit = SEO_POSTS.find((p) => p.slug === mPost[1]);
-    if (hit) {
-      return {
-        tab: 'explore',
-        query: hit.query,
-        title: `${hit.name} Mutual Transfer (GP ₹${hit.gp}) Across All 18 Zones | IRMutual`,
-        description: `Connect with ${hit.name} mutual transfer partners (Grade Pay ₹${hit.gp}) across Indian Railways divisions.`,
-      };
-    }
-  }
-
-  const mRoute = clean.match(/^\/transfers\/route\/([^/]+)$/);
-  if (mRoute) {
-    const hit = SEO_CORRIDORS.find((c) => c.slug === mRoute[1]);
-    if (hit) {
-      return {
-        tab: 'explore',
-        query: `${hit.from} to ${hit.to}`,
-        title: `${hit.label} — Direct & 3-Way Chain Routes | IRMutual`,
-        description: `Find direct mutual transfer swaps and 3-way closed chain routes for ${hit.from} to ${hit.to} across Indian Railways.`,
-      };
-    }
-  }
-
-  return null;
+} {
+  return resolveSeoMetadataForPath(pathname);
 }
 
 function updateSeoHead(title?: string, description?: string, pathOverride?: string) {
@@ -363,9 +295,12 @@ function AppContent() {
   if (loading) {
     return (
       <div className="flex h-screen items-center justify-center bg-[#FBF8F3] dark:bg-[#090B0B]">
-        <div className="text-center space-y-3">
-          <div className="w-10 h-10 border-2 border-[#0A2E2E]/20 border-t-[#0A2E2E] dark:border-t-teal-400 rounded-full animate-spin mx-auto" />
-          <div className="text-[#5C625F] text-sm font-medium">Loading IRMutual…</div>
+        <div className="text-center space-y-4">
+          <div className="flex justify-center">
+            <BrandLogo size={54} className="animate-pulse" />
+          </div>
+          <div className="w-8 h-8 border-2 border-[#0A2E2E]/20 border-t-[#0D6B5E] dark:border-t-teal-400 rounded-full animate-spin mx-auto" />
+          <div className="text-[#5C625F] text-sm font-semibold">Loading IRMutual…</div>
         </div>
       </div>
     );
@@ -488,22 +423,14 @@ function AppContent() {
               <button
                 onClick={() => handleNavigate('explore')}
                 className="flex items-center gap-2.5 text-left cursor-pointer group"
+                aria-label="IRMutual Home"
               >
-                <motion.div
-                  whileHover={{ rotate: 180 }}
-                  transition={{ type: 'spring', stiffness: 260, damping: 20 }}
-                  className="w-8 h-8 rounded-xl bg-[#0A2E2E] dark:bg-teal-500 flex items-center justify-center text-[#FBF8F3] dark:text-[#061D1D] shadow-sm"
-                >
-                  <ArrowLeftRight size={16} />
-                </motion.div>
-                <div className="hidden sm:block leading-tight">
-                  <div className="font-extrabold text-[15px] tracking-tight text-[#0A2E2E] dark:text-[#F4F1EA] whitespace-nowrap">
-                    {siteConfig?.siteName || 'IRMutual'}
-                  </div>
-                  <div className="text-[10px] font-medium text-[#5C625F] dark:text-[#98A29E] whitespace-nowrap">
-                    irmutual.in
-                  </div>
-                </div>
+                <span className="hidden sm:inline-flex">
+                  <BrandLogo size={36} showWordmark subtitle="irmutual.in" />
+                </span>
+                <span className="inline-flex sm:hidden">
+                  <BrandLogo size={34} />
+                </span>
               </button>
             </div>
 
@@ -757,12 +684,7 @@ function AppContent() {
                 className="fixed inset-y-0 left-0 z-50 w-72 obsidian-vault text-[#D4E3DF] flex flex-col shadow-2xl border-r border-white/10"
               >
                 <div className="p-5 border-b border-white/10 flex items-center justify-between">
-                  <div className="flex items-center gap-2.5 text-[#F4F1EA] font-extrabold text-base">
-                    <div className="w-8 h-8 rounded-lg bg-[#FBF8F3] text-[#0A2E2E] flex items-center justify-center">
-                      <ArrowLeftRight size={16} />
-                    </div>
-                    {siteConfig?.siteName || 'IRMutual'}
-                  </div>
+                  <BrandLogo size={34} showWordmark light subtitle="irmutual.in" />
                   <button
                     onClick={() => setMobileMenuOpen(false)}
                     className="text-teal-200/70 hover:text-white p-1 cursor-pointer"
@@ -914,6 +836,12 @@ function AppContent() {
                     {activeTab === 'guide' && <RailwayRuleGuide />}
                     {activeTab === 'admin' && <AdminPanel />}
                     {activeTab === 'architecture' && <ArchitectureDocs />}
+                    {['about', 'privacy', 'terms', 'disclaimer', 'contact'].includes(activeTab) && (
+                      <LegalPages
+                        page={activeTab as 'about' | 'privacy' | 'terms' | 'disclaimer' | 'contact'}
+                        onNavigate={handleNavigate}
+                      />
+                    )}
                   </Suspense>
                 </>
               )}
@@ -921,15 +849,126 @@ function AppContent() {
           </AnimatePresence>
         </main>
 
-        {/* FOOTER */}
-        <footer className="relative z-10 hidden lg:block glass-island border-x-0 border-b-0 rounded-none mt-auto">
-          <div className="max-w-[1400px] mx-auto px-8 py-4 flex items-center justify-between gap-4 text-xs text-[#5C625F] dark:text-[#98A29E]">
-            <p>
-              IRMutual (irmutual.in) — Independent Indian Railways Mutual Transfer Directory • Aligned with IREM Vol-I Para 226
-            </p>
-            <span className="font-mono text-[11px] font-bold tracking-wider text-[#0A2E2E] dark:text-teal-300">
-              18 ZONES • 70+ DIVISIONS
-            </span>
+        {/* FULL PRODUCTION 4-COLUMN SEO & LEGAL FOOTER */}
+        <footer className="relative z-10 glass-island border-x-0 border-b-0 rounded-none mt-auto pb-20 lg:pb-0">
+          <div className="max-w-[1400px] mx-auto px-5 sm:px-8 py-10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8 text-xs">
+            <div className="space-y-3">
+              <BrandLogo size={40} showWordmark subtitle="irmutual.in • Mutual Transfer Portal" />
+              <p className="text-[#5C625F] dark:text-[#98A29E] leading-relaxed">
+                Free, independent mutual transfer directory for Indian Railways personnel across all
+                18 zones &amp; 70+ divisions. Discover 2-way &amp; 3-way chains, live zone analytics,
+                and print official Annexure-A PDF proformas.
+              </p>
+              <div className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold tracking-wider px-2.5 py-1 rounded-full bg-[#E4F2ED] dark:bg-teal-950/60 text-[#0A2E2E] dark:text-teal-300">
+                18 ZONES • 70+ DIVISIONS • 100% FREE
+              </div>
+            </div>
+
+            <div className="space-y-2.5">
+              <div className="font-extrabold text-[11px] uppercase tracking-wider text-[#0A2E2E] dark:text-white">
+                Platform Tools
+              </div>
+              <ul className="space-y-1.5 text-[#5C625F] dark:text-[#98A29E]">
+                {[
+                  { label: 'Smart Search & Live Sahayak', href: '/', tab: 'explore' },
+                  { label: 'Transfer Directory', href: '/directory', tab: 'search' },
+                  { label: '2-Way & 3-Way Matches', href: '/matches', tab: 'matchmaker' },
+                  { label: 'Live Zone Analytics', href: '/zone-analytics', tab: 'heatmap' },
+                  { label: 'Forms & Annexure-A PDF', href: '/forms-proforma', tab: 'forms' },
+                  { label: 'IREM Para 226 Rules', href: '/irem-rules', tab: 'guide' },
+                  { label: 'Eligibility Checker', href: '/eligibility-checker', tab: 'rules' },
+                ].map((link) => (
+                  <li key={link.href}>
+                    <a
+                      href={link.href}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        handleNavigate(link.tab);
+                      }}
+                      className="hover:text-[#0D6B5E] dark:hover:text-teal-300 transition-colors"
+                    >
+                      {link.label}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="space-y-2.5">
+              <div className="font-extrabold text-[11px] uppercase tracking-wider text-[#0A2E2E] dark:text-white">
+                Popular Mutual Searches
+              </div>
+              <ul className="space-y-1.5 text-[#5C625F] dark:text-[#98A29E]">
+                {[
+                  { label: 'Kota to Jaipur Mutual', href: '/transfers/route/kota-to-jaipur', q: 'Kota to Jaipur' },
+                  { label: 'Bhavnagar to Jaipur Mutual', href: '/transfers/route/bhavnagar-to-jaipur', q: 'Bhavnagar to Jaipur' },
+                  { label: 'Delhi to Lucknow Mutual', href: '/transfers/route/delhi-to-lucknow', q: 'Delhi to Lucknow' },
+                  { label: 'Mumbai to Patna Mutual', href: '/transfers/route/mumbai-to-patna', q: 'Mumbai to Patna' },
+                  { label: 'ALP Mutual Transfer', href: '/transfers/post/alp', q: 'ALP 1900' },
+                  { label: 'Trackman / Group D Mutual', href: '/transfers/post/trackman', q: 'Trackman 1800' },
+                  { label: 'Station Master Mutual', href: '/transfers/post/station-master', q: 'Station Master 4200' },
+                ].map((link) => (
+                  <li key={link.href}>
+                    <a
+                      href={link.href}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        handleSeoLink(link.href, link.q);
+                      }}
+                      className="hover:text-[#0D6B5E] dark:hover:text-teal-300 transition-colors"
+                    >
+                      {link.label}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="space-y-2.5">
+              <div className="font-extrabold text-[11px] uppercase tracking-wider text-[#0A2E2E] dark:text-white">
+                Trust, Legal &amp; Support
+              </div>
+              <ul className="space-y-1.5 text-[#5C625F] dark:text-[#98A29E]">
+                {[
+                  { label: 'About Us', href: '/about', tab: 'about' },
+                  { label: 'Privacy Policy', href: '/privacy-policy', tab: 'privacy' },
+                  { label: 'Terms of Use', href: '/terms', tab: 'terms' },
+                  { label: 'Disclaimer', href: '/disclaimer', tab: 'disclaimer' },
+                  { label: 'Contact & Listing Removal', href: '/contact', tab: 'contact' },
+                ].map((link) => (
+                  <li key={link.href}>
+                    <a
+                      href={link.href}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        handleNavigate(link.tab);
+                      }}
+                      className="hover:text-[#0D6B5E] dark:hover:text-teal-300 transition-colors"
+                    >
+                      {link.label}
+                    </a>
+                  </li>
+                ))}
+                <li>
+                  <a
+                    href="/sitemap.xml"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="hover:text-[#0D6B5E] dark:hover:text-teal-300 transition-colors"
+                  >
+                    Sitemap XML
+                  </a>
+                </li>
+              </ul>
+            </div>
+          </div>
+          <div className="border-t border-[#0A2E2E]/10 dark:border-white/10">
+            <div className="max-w-[1400px] mx-auto px-5 sm:px-8 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-[#5C625F] dark:text-[#98A29E]">
+              <p>© {new Date().getFullYear()} IRMutual (irmutual.in). Independent employee portal — not affiliated with Ministry of Railways / HRMS.</p>
+              <a href="mailto:support@irmutual.in" className="font-mono font-semibold text-[#0D6B5E] dark:text-teal-300 hover:underline">
+                support@irmutual.in
+              </a>
+            </div>
           </div>
         </footer>
 

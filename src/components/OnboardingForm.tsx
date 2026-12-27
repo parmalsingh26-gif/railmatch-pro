@@ -24,6 +24,7 @@ import {
   getDivisionsForZone,
 } from '../data/railwayMasterData';
 import { apiFetch } from '../lib/api';
+import { BrandLogo } from './ui/BrandLogo';
 
 export default function OnboardingForm({
   onComplete,
@@ -308,12 +309,10 @@ export default function OnboardingForm({
           </button>
         )}
         <div className="flex items-center gap-3 mb-3">
-          <div className="w-11 h-11 rounded-2xl bg-blue-500/20 border border-blue-400/30 flex items-center justify-center">
-            <TrainFront className="text-blue-300" size={24} />
-          </div>
+          <BrandLogo size={46} />
           <div>
             <h1 className="text-2xl font-black tracking-tight">IRMutual</h1>
-            <p className="text-xs text-blue-200/80 font-medium">All 18 Indian Railways Zones • IREM Vol-I Para 226 Verified</p>
+            <p className="text-xs text-blue-200/80 font-medium">irmutual.in • All 18 Indian Railways Zones • IREM Para 226</p>
           </div>
         </div>
         {promptReason && (
