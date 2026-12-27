@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { ZodError } from 'zod';
 import { ENV } from '../config/env';
+import { isDbConnected } from '../config/db';
 
 const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -85,3 +86,14 @@ export function handleDbFallbackError(err: any): boolean {
     msg.includes('not connected')
   );
 }
+
+export const requireDb = (_req: Request, res: Response, next: NextFunction) => {
+  if (!isDbConnected()) {
+    return res.status(503).json({
+      message: 'Database is currently connecting or unavailable. Please try again in a few seconds.',
+      code: 'DB_UNAVAILABLE',
+    });
+  }
+  next();
+};
+

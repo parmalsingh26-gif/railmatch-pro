@@ -1,13 +1,421 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+:root {
+  --cream-base: #fbf8f3;
+  --cream-deep: #f2ece2;
+  --porcelain: #ffffff;
+  --ink-primary: #141c1b;
+  --ink-muted: #5c625f;
+  --obsidian-pine: #0a2e2e;
+  --obsidian-pine-deep: #061d1d;
+  --brand-emerald: #0d6b5e;
+  --brand-teal: #0a2e2e;
+  --brand-teal-hover: #072222;
+  --brand-sage: #e4f2ed;
+  --brand-copper: #c85a26;
+  --brand-terracotta: #c85a26;
+  --brand-peach: #faebe2;
+  --glass-border: rgba(20, 44, 42, 0.09);
+  --ticket-notch-bg: #fbf8f3;
+}
+
+.dark {
+  --cream-base: #090b0b;
+  --cream-deep: #101413;
+  --porcelain: #121716;
+  --ink-primary: #f4f1ea;
+  --ink-muted: #98a29e;
+  --obsidian-pine: #0f2928;
+  --obsidian-pine-deep: #071413;
+  --brand-emerald: #2dd4bf;
+  --brand-teal: #2dd4bf;
+  --brand-teal-hover: #5eead4;
+  --brand-sage: rgba(45, 212, 191, 0.14);
+  --brand-copper: #f59e0b;
+  --brand-terracotta: #f59e0b;
+  --brand-peach: rgba(245, 158, 11, 0.14);
+  --glass-border: rgba(255, 248, 235, 0.1);
+  --ticket-notch-bg: #090b0b;
+}
+
 @layer base {
   html {
-    scroll-behavior: smooth;
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    background-color: var(--cream-base);
+    color: var(--ink-primary);
   }
   body {
+    background-color: var(--cream-base);
+    color: var(--ink-primary);
     overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
+  h1, h2, h3 {
+    font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+  }
+  code, pre, .font-mono {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+}
+
+.font-display {
+  font-family: 'Fraunces', Georgia, 'Times New Roman', serif;
+  font-variation-settings: 'SOFT' 50, 'opsz' 72;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* =========================================================================
+   LAYER 0 — Zero-Lag Static Ambient Canvas (Warm Ivory × Seafoam × Peach)
+   Replaces heavy blur(100px) orbs & feTurbulence blend overlays for 120 FPS
+   ========================================================================= */
+.ambient-canvas {
+  background:
+    radial-gradient(circle at 8% 6%, rgba(194, 229, 217, 0.52) 0%, transparent 42%),
+    radial-gradient(circle at 92% 18%, rgba(246, 208, 186, 0.48) 0%, transparent 44%),
+    radial-gradient(circle at 38% 90%, rgba(245, 223, 190, 0.44) 0%, transparent 48%),
+    radial-gradient(rgba(10, 46, 46, 0.06) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 100% 100%, 26px 26px;
+}
+
+.dark .ambient-canvas {
+  background:
+    radial-gradient(circle at 8% 6%, rgba(45, 212, 191, 0.1) 0%, transparent 42%),
+    radial-gradient(circle at 92% 18%, rgba(245, 158, 11, 0.08) 0%, transparent 44%),
+    radial-gradient(circle at 38% 90%, rgba(13, 107, 94, 0.1) 0%, transparent 48%),
+    radial-gradient(rgba(212, 235, 228, 0.045) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 100% 100%, 26px 26px;
+}
+
+/* =========================================================================
+   LAYERS 1–4 — Floating Glass Island, Fast Porcelain & Obsidian Vault
+   ========================================================================= */
+.glass-island {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.9) 0%, rgba(252, 249, 244, 0.84) 100%);
+  backdrop-filter: blur(12px) saturate(140%);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.92);
+  box-shadow:
+    0 1px 0 rgba(10, 46, 46, 0.06),
+    0 14px 32px -18px rgba(10, 46, 46, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.98);
+}
+
+.dark .glass-island {
+  background: linear-gradient(180deg, rgba(18, 23, 22, 0.9) 0%, rgba(12, 16, 15, 0.86) 100%);
+  border: 1px solid rgba(255, 248, 235, 0.12);
+  box-shadow:
+    0 16px 40px -20px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* Zero backdrop-filter on high-count repeating cards -> locked 60–120 FPS scroll */
+.glass-porcelain {
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.98) 0%, rgba(253, 250, 246, 0.95) 100%);
+  border: 1px solid rgba(20, 44, 42, 0.09);
+  box-shadow:
+    0 1px 2px rgba(10, 46, 46, 0.04),
+    0 10px 24px -16px rgba(10, 46, 46, 0.11),
+    inset 0 1px 0 rgba(255, 255, 255, 1);
+  transition:
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.25s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.25s ease;
+}
+
+.glass-porcelain:hover {
+  border-color: rgba(13, 107, 94, 0.3);
+  box-shadow:
+    0 4px 12px rgba(10, 46, 46, 0.06),
+    0 18px 34px -16px rgba(10, 46, 46, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 1);
+}
+
+.dark .glass-porcelain {
+  background: linear-gradient(160deg, rgba(20, 26, 25, 0.96) 0%, rgba(14, 19, 18, 0.94) 100%);
+  border: 1px solid rgba(255, 248, 235, 0.09);
+  box-shadow:
+    0 12px 28px -16px rgba(0, 0, 0, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.dark .glass-porcelain:hover {
+  border-color: rgba(45, 212, 191, 0.32);
+}
+
+.obsidian-vault {
+  background:
+    radial-gradient(ellipse 75% 65% at 88% 8%, rgba(200, 90, 38, 0.22), transparent 58%),
+    radial-gradient(ellipse 70% 75% at 10% 92%, rgba(45, 212, 191, 0.15), transparent 62%),
+    linear-gradient(150deg, #072222 0%, #0d3533 52%, #092625 100%);
+  border: 1px solid rgba(255, 248, 235, 0.14);
+  box-shadow:
+    0 24px 52px -22px rgba(6, 29, 29, 0.5),
+    0 1px 0 rgba(255, 255, 255, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+/* Lightweight CSS-only cursor spotlight (zero React re-renders, zero Framer Motion hooks) */
+.spotlight-surface {
+  position: relative;
+}
+
+.spotlight-surface::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(
+    280px circle at var(--mx, -300px) var(--my, -300px),
+    var(--spot-color, rgba(13, 107, 94, 0.09)),
+    transparent 72%
+  );
+  opacity: 0;
+  transition: opacity 0.2s ease;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.spotlight-surface:hover::before {
+  opacity: 1;
+}
+
+.spotlight-obsidian {
+  --spot-color: rgba(45, 212, 191, 0.14);
+}
+
+/* Static luminous gradient border (no infinite spinning GPU layer) */
+.conic-beam-wrap {
+  position: relative;
+  border-radius: 22px;
+  padding: 1.5px;
+  background: linear-gradient(135deg, rgba(13, 107, 94, 0.45) 0%, rgba(10, 46, 46, 0.16) 45%, rgba(200, 90, 38, 0.52) 100%);
+  box-shadow:
+    0 16px 36px -18px rgba(10, 46, 46, 0.2),
+    0 2px 6px rgba(10, 46, 46, 0.04);
+  transition: box-shadow 0.25s ease, background 0.25s ease;
+}
+
+.conic-beam-wrap:hover,
+.conic-beam-wrap:focus-within {
+  background: linear-gradient(135deg, rgba(13, 107, 94, 0.72) 0%, rgba(45, 212, 191, 0.45) 48%, rgba(200, 90, 38, 0.72) 100%);
+  box-shadow:
+    0 20px 44px -18px rgba(13, 107, 94, 0.28),
+    0 0 0 3px rgba(13, 107, 94, 0.08);
+}
+
+.dark .conic-beam-wrap {
+  background: linear-gradient(135deg, rgba(45, 212, 191, 0.4) 0%, rgba(255, 248, 235, 0.1) 50%, rgba(245, 158, 11, 0.45) 100%);
+  box-shadow: 0 20px 44px -20px rgba(0, 0, 0, 0.65);
+}
+
+/* =========================================================================
+   Infinite GPU Corridor Marquee Ticker
+   ========================================================================= */
+@keyframes marqueeScroll {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.marquee-mask {
+  mask-image: linear-gradient(to right, transparent, black 8%, black 92%, transparent);
+  -webkit-mask-image: linear-gradient(to right, transparent, black 8%, black 92%, transparent);
+}
+
+.marquee-track {
+  display: flex;
+  width: max-content;
+  animation: marqueeScroll 42s linear infinite;
+  will-change: transform;
+}
+
+.marquee-mask:hover .marquee-track {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .marquee-track {
+    animation: none;
+  }
+}
+
+/* =========================================================================
+   Physical Boarding-Pass Ticket Perforation & Semicircular Notches
+   ========================================================================= */
+.ticket-perforation {
+  position: relative;
+  border-top: 1px dashed rgba(10, 46, 46, 0.16);
+}
+
+.dark .ticket-perforation {
+  border-top-color: rgba(255, 248, 235, 0.14);
+}
+
+.ticket-notch-left,
+.ticket-notch-right {
+  position: absolute;
+  top: -8px;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background-color: var(--ticket-notch-bg);
+  border: 1px solid rgba(20, 44, 42, 0.09);
+  pointer-events: none;
+}
+
+.dark .ticket-notch-left,
+.dark .ticket-notch-right {
+  border-color: rgba(255, 248, 235, 0.1);
+}
+
+.ticket-notch-left {
+  left: -9px;
+  border-left-color: transparent;
+}
+
+.ticket-notch-right {
+  right: -9px;
+  border-right-color: transparent;
+}
+
+/* =========================================================================
+   Legacy Class Aliases (Fast & Harmonized Across All Secondary Tabs)
+   ========================================================================= */
+.glass-layer-1 {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.92) 0%, rgba(252, 248, 242, 0.86) 100%);
+  backdrop-filter: blur(12px) saturate(135%);
+  -webkit-backdrop-filter: blur(12px) saturate(135%);
+  border: 1px solid rgba(20, 44, 42, 0.085);
+  box-shadow:
+    0 1px 0 rgba(20, 44, 42, 0.04),
+    0 16px 34px -20px rgba(10, 46, 46, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96);
+}
+
+.dark .glass-layer-1 {
+  background: linear-gradient(155deg, rgba(18, 24, 23, 0.92) 0%, rgba(12, 16, 15, 0.88) 100%);
+  border: 1px solid rgba(255, 248, 235, 0.1);
+  box-shadow:
+    0 16px 38px -20px rgba(0, 0, 0, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.glass-layer-2 {
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.97) 0%, rgba(252, 249, 245, 0.94) 100%);
+  border: 1px solid rgba(20, 44, 42, 0.09);
+  box-shadow:
+    0 1px 2px rgba(10, 46, 46, 0.04),
+    0 10px 24px -14px rgba(10, 46, 46, 0.09),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96);
+  transition: box-shadow 0.22s ease, border-color 0.22s ease;
+}
+
+.glass-layer-2:hover {
+  border-color: rgba(13, 107, 94, 0.3);
+  box-shadow:
+    0 4px 10px rgba(10, 46, 46, 0.05),
+    0 18px 32px -16px rgba(10, 46, 46, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 1);
+}
+
+.dark .glass-layer-2 {
+  background: linear-gradient(160deg, rgba(20, 26, 25, 0.95) 0%, rgba(14, 19, 18, 0.92) 100%);
+  border: 1px solid rgba(255, 248, 235, 0.09);
+  box-shadow:
+    0 12px 26px -14px rgba(0, 0, 0, 0.6),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.dark .glass-layer-2:hover {
+  border-color: rgba(45, 212, 191, 0.35);
+}
+
+.glass-chip {
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(20, 44, 42, 0.11);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+.dark .glass-chip {
+  background: rgba(26, 33, 31, 0.88);
+  border: 1px solid rgba(255, 248, 235, 0.12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.btn-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+
+.btn-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(105deg, transparent 28%, rgba(255, 255, 255, 0.25) 50%, transparent 72%);
+  transform: translateX(-115%);
+  transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.btn-shimmer:hover::after {
+  transform: translateX(115%);
+}
+
+.forest-panel {
+  background:
+    radial-gradient(ellipse 75% 65% at 88% 8%, rgba(200, 90, 38, 0.22), transparent 58%),
+    radial-gradient(ellipse 70% 75% at 10% 92%, rgba(45, 212, 191, 0.15), transparent 62%),
+    linear-gradient(150deg, #072222 0%, #0d3533 52%, #092625 100%);
+  border: 1px solid rgba(255, 248, 235, 0.14);
+  box-shadow:
+    0 20px 44px -20px rgba(6, 29, 29, 0.48),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.nav-glass {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.92) 0%, rgba(252, 248, 242, 0.86) 100%);
+  backdrop-filter: blur(12px) saturate(140%);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+}
+
+.dark .nav-glass {
+  background: rgba(13, 18, 17, 0.9);
+}
+
+.rail-card {
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.97) 0%, rgba(252, 249, 245, 0.94) 100%);
+  box-shadow: 0 1px 2px rgba(10, 46, 46, 0.04), 0 10px 24px -16px rgba(10, 46, 46, 0.12);
+}
+
+.dark .rail-card {
+  background: linear-gradient(160deg, rgba(20, 26, 25, 0.95) 0%, rgba(14, 19, 18, 0.92) 100%);
+}
+
+.rail-dot-grid {
+  background:
+    radial-gradient(rgba(255, 248, 236, 0.11) 1px, transparent 1px),
+    radial-gradient(ellipse 65% 60% at 88% 12%, rgba(200, 90, 38, 0.28), transparent 65%),
+    radial-gradient(ellipse 60% 60% at 10% 90%, rgba(45, 212, 191, 0.16), transparent 65%),
+    linear-gradient(150deg, #072222 0%, #0d3533 55%, #082322 100%);
+  background-size: 24px 24px, 100% 100%, 100% 100%, 100% 100%;
+}
+
+/* CMDK Dialog Styling */
+[cmdk-group-heading] {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+  padding: 10px 12px 6px;
 }
 
 .custom-scrollbar::-webkit-scrollbar {
@@ -15,6 +423,9 @@
   height: 6px;
 }
 .custom-scrollbar::-webkit-scrollbar-thumb {
-  background-color: rgba(100, 116, 139, 0.35);
+  background-color: rgba(10, 46, 46, 0.22);
   border-radius: 9999px;
+}
+.dark .custom-scrollbar::-webkit-scrollbar-thumb {
+  background-color: rgba(255, 248, 235, 0.18);
 }

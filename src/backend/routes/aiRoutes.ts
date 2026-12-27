@@ -8,31 +8,31 @@ import { ENV } from '../config/env';
 
 const router = express.Router();
 
-const RAILWAY_SYSTEM_PROMPT = `You are RailBot, an expert AI assistant for Indian Railways Mutual Transfer procedures.
+const RAILWAY_SYSTEM_PROMPT = `You are a concise, authoritative Indian Railways Mutual Transfer Rule Guide Assistant.
 Cover IREM Vol-I Para 226, RBE circulars (131/2017, 22/2018, 08/2019, 134/2007, 21/2014, 10/2018, 203/2019, 05/2019, 23/2010), bottom seniority, reservation roster protection, medical standards (IRMM Vol-I A1-C2), reversion for promotees without DR qualification, probation, vigilance/D&AR clearance, quarters vacation, and HRMS mutual transfer workflow.
-Respond clearly and concisely in the same language the user writes (English or Hinglish/Hindi). Never ask for passwords or sensitive data.`;
+Respond professionally in the same language the user writes (English or Hindi). Never mention internal models, API keys, or backend infrastructure.`;
 
 function ruleBasedFallbackAnswer(question: string): string {
   const q = question.toLowerCase();
   if (q.includes('seniority') || q.includes('वरिष्ठ')) {
-    return '**Bottom Seniority Rule (IREM Vol-I Para 226 & RBE 131/2017):**\nMutual transfer hone par dono employees apne naye unit mein junior-most (bottom) seniority lete hain — specifically un dono mein se jo junior hai uski seniority. Order issue hone ke baad backtracking/withdrawal allowed nahi hai (RBE 08/2019).';
+    return '**Bottom Seniority Rule (IREM Vol-I Para 226 & RBE 131/2017):**\nOn mutual transfer, both employees take the seniority of the junior-most among the two in the receiving unit. Withdrawal or backtracking after mutual consent and issue of transfer orders is strictly prohibited (RBE 08/2019).';
   }
   if (q.includes('sc') || q.includes('st') || q.includes('obc') || q.includes('category') || q.includes('roster')) {
-    return '**Category / Roster Rules (RBE 131/2017 & 22/2018):**\nReservation roster bachane ke liye mutual transfer normally same category mein hota hai (UR↔UR, OBC↔OBC, SC↔SC, ST↔ST). Exception: agar SC/ST employee apni merit se UR vacancy par recruit hua tha ("Appointed Against UR"), to wo UR ke saath exchange kar sakta hai.';
+    return '**Reservation Roster Rules (RBE 131/2017 & 22/2018):**\nTo protect reservation rosters, mutual transfers normally take place within the same category (UR↔UR, OBC↔OBC, SC↔SC, ST↔ST). Exception: an SC/ST employee recruited on own merit against an UR vacancy ("Appointed Against UR") may exchange with an UR employee.';
   }
   if (q.includes('revert') || q.includes('reversion') || q.includes('promotee') || q.includes('iti')) {
-    return '**Promotee Reversion Rule (RBE 134/2007 & 21/2014):**\nAgar ek Promotee aur ek Direct Recruit (RRB/RRC) same Grade Pay mein mutual transfer chahte hain, aur Promotee ke paas us technical post ki Direct Recruitment qualification (ITI / Diploma / B.Tech / Act Apprentice) nahi hai, to Promotee ko apne initial recruitment Grade Pay mein revert hone ki written consent deni padti hai.';
+    return '**Promotee Reversion Rule (RBE 134/2007 & 21/2014):**\nWhere a Promotee and a Direct Recruit (RRB/RRC) in the same Grade Pay seek mutual transfer and the Promotee lacks the prescribed Direct Recruitment qualification (ITI / Diploma / B.Tech / Act Apprentice), the Promotee must furnish written consent to revert to the initial recruitment Grade Pay.';
   }
   if (q.includes('medical') || q.includes('a1') || q.includes('b1') || q.includes('c1')) {
-    return '**Medical Standards (IRMM Vol-I):**\nHierarchy: A1 > A2 > A3 > B1 > B2 > C1 > C2. Higher medical class wala employee lower medical post ke liye fit ho sakta hai (e.g., A1 → B1), lekin lower medical class wala higher post par transfer nahi le sakta (e.g., B1 → A1 blocked). Fresh PME lag sakta hai.';
+    return '**Medical Standards (IRMM Vol-I):**\nHierarchy: A1 > A2 > A3 > B1 > B2 > C1 > C2. An employee with a higher medical classification may join a lower medical post (e.g., A1 → B1), but not vice versa (B1 → A1 is restricted). Fresh PME may be required by the receiving division.';
   }
   if (q.includes('document') || q.includes('noc') || q.includes('form') || q.includes('hrms')) {
-    return '**Required Documents & HRMS Workflow:**\n1. HRMS Mutual Transfer Application (both employees)\n2. Joint Consent Declaration (accepting bottom seniority & no-withdrawal)\n3. Service Record / Pay Slip / Initial Appointment Letter\n4. Educational Qualification Certificates & Caste Certificate (if applicable)\n5. Medical Fitness / PME Certificate & Quarters Vacation NOC\n6. Vigilance & D&AR Clearance\n\nProcess: HRMS Submit → Supervisor Forwarding → DRM/Personnel Branch NOC → Accepting Division NOC → Final Transfer Order.';
+    return '**Required Documents & HRMS Workflow:**\n1. Mutual Transfer Application on HRMS (both employees)\n2. Joint Consent Declaration (bottom seniority & no-withdrawal)\n3. Service Record, Pay Slip & Initial Appointment Letter\n4. Educational Qualification & Caste Certificate (if applicable)\n5. Medical Fitness / PME & Quarters Vacation NOC\n6. Vigilance & D&AR Clearance\n\nWorkflow: HRMS Submit → Supervisor Forwarding → Parent DRM(P) NOC → Accepting DRM(P) NOC → Final Order.';
   }
   if (q.includes('probation') || q.includes('sport') || q.includes('culture') || q.includes('cg')) {
-    return '**Probation & Special Quota Rules:**\n• **Probation:** Normally 2 years probation complete hona zaroori hai.\n• **Sports/Cultural Quota (RBE 10/2018):** Minimum 5 years service aur GM special approval lagti hai.\n• **Compassionate Ground (CG):** Training/probation aur division lock-in policy verify karein.';
+    return '**Probation & Special Quota Rules:**\n• **Probation:** Minimum 2-year probation period must normally be completed.\n• **Sports/Cultural Quota (RBE 10/2018):** Minimum 5 years of service and GM approval required.\n• **Compassionate Ground (CG):** Confirm completion of mandatory training, probation, and division lock-in policy.';
   }
-  return 'Namaste! Abhi RailBot **offline IREM rule-engine mode** mein chal raha hai (server par `GEMINI_API_KEY` set nahi hai). Aap mujhse in topics par pooch sakte hain:\n• **Bottom Seniority Rule**\n• **SC/ST/OBC Category Roster**\n• **Promotee Reversion & ITI Rule**\n• **Medical Standards (A1–C2)**\n• **Required Documents & HRMS NOC Workflow**\n• **Probation & Sports/Cultural Quota**';
+  return 'I can assist you with official Indian Railways Mutual Transfer guidelines (IREM Vol-I Para 226). Select or ask about:\n• **Bottom Seniority Rule (RBE 131/2017)**\n• **SC/ST/OBC Reservation Roster**\n• **Promotee Reversion & Qualification Rules**\n• **Medical Standards (IRMM Vol-I A1–C2)**\n• **Required Documents & HRMS NOC Workflow**\n• **Probation & Special Quota Policies**';
 }
 
 function buildTemplateLetter(params: {
@@ -130,7 +130,6 @@ router.post('/chat', authenticateJWT, async (req: AuthRequest, res: Response, ne
     if (!ENV.GEMINI_API_KEY) {
       return res.json({
         reply: ruleBasedFallbackAnswer(message),
-        provider: 'rule-engine',
       });
     }
 
@@ -153,13 +152,11 @@ router.post('/chat', authenticateJWT, async (req: AuthRequest, res: Response, ne
     const response = await chat.sendMessage({ message });
     return res.json({
       reply: response.text || ruleBasedFallbackAnswer(message),
-      provider: 'gemini',
     });
   } catch (err: any) {
     // Graceful degradation instead of crashing user experience
     return res.json({
       reply: ruleBasedFallbackAnswer(String(req.body?.message || '')),
-      provider: 'rule-engine-fallback',
     });
   }
 });
@@ -194,7 +191,6 @@ router.post('/cover-letter', authenticateJWT, async (req: AuthRequest, res: Resp
     if (!ENV.GEMINI_API_KEY) {
       return res.json({
         letter: buildTemplateLetter(templateParams),
-        provider: 'official-template',
       });
     }
 
@@ -210,7 +206,6 @@ Include IREM Vol-I Para 226, RBE 131/2017 & 08/2019 (bottom seniority, no backtr
     const result = await ai.models.generateContent({ model: 'gemini-2.5-flash', contents: prompt });
     return res.json({
       letter: result.text?.trim() || buildTemplateLetter(templateParams),
-      provider: 'gemini',
     });
   } catch (err: any) {
     next(err);

@@ -1,6 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { ENV } from '../config/env';
+import { User } from '../models/User';
+import { isDbConnected } from '../config/db';
 
 export interface TokenPayload {
   hrmsId: string;
@@ -13,9 +15,9 @@ export interface AuthRequest extends Request {
   user?: TokenPayload;
 }
 
-export function signToken(payload: TokenPayload): string {
+export function signToken(payload: TokenPayload, expiresIn?: string): string {
   return jwt.sign(payload, ENV.JWT_SECRET, {
-    expiresIn: ENV.JWT_EXPIRES_IN as jwt.SignOptions['expiresIn'],
+    expiresIn: (expiresIn || ENV.JWT_EXPIRES_IN) as jwt.SignOptions['expiresIn'],
     algorithm: 'HS256',
   });
 }
@@ -58,14 +60,26 @@ export const optionalAuth = (req: AuthRequest, _res: Response, next: NextFunctio
   next();
 };
 
-export const requireAdmin = (req: AuthRequest, res: Response, next: NextFunction) => {
+export const requireAdmin = async (req: AuthRequest, res: Response, next: NextFunction) => {
   if (!req.user) {
     return res.status(401).json({ message: 'Authentication required.' });
   }
   if (req.user.role !== 'admin') {
     return res.status(403).json({ message: 'Forbidden: Administrator access required.' });
   }
-  next();
+  if (!isDbConnected()) {
+    return res.status(503).json({ message: 'Database unavailable for admin verification.', code: 'DB_UNAVAILABLE' });
+  }
+  try {
+    // Re-verify live role & account status against MongoDB for instant revocation
+    const dbUser = await User.findById(req.user.userId).select('role status').maxTimeMS(3000).lean();
+    if (!dbUser || dbUser.role !== 'admin' || dbUser.status === 'Suspended') {
+      return res.status(403).json({ message: 'Forbidden: Administrator privileges revoked or inactive.' });
+    }
+    return next();
+  } catch {
+    return res.status(500).json({ message: 'Could not verify administrator privileges.' });
+  }
 };
 
 export const requireOwnerOrAdmin = (paramName: string = 'hrmsId') => {

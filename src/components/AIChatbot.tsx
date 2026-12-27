@@ -12,7 +12,7 @@ export default function AIChatbot() {
   const [messages, setMessages] = useState<Message[]>([
     {
       role: 'model',
-      text: `Namaste! I'm **RailBot**, your guide for Indian Railways mutual transfer rules (IREM Para 226, RBE 131/2017, reversion, medical standards & HRMS NOC). Aap Hindi/Hinglish ya English mein pooch sakte hain!`,
+      text: `Welcome! I am your **Rule Guide Assistant** for Indian Railways mutual transfer procedures — including IREM Vol-I Para 226, RBE 131/2017, reversion rules, medical standards, and HRMS NOC workflow. Ask in English or Hindi.`,
     },
   ]);
   const [input, setInput] = useState('');
@@ -57,28 +57,28 @@ export default function AIChatbot() {
     <>
       <button
         onClick={() => setIsOpen((o) => !o)}
-        className={`fixed bottom-5 right-5 w-14 h-14 rounded-2xl shadow-2xl flex items-center justify-center z-50 transition-all ${
-          isOpen ? 'bg-slate-800' : 'bg-gradient-to-br from-indigo-600 to-purple-600 hover:scale-105'
+        className={`fixed bottom-20 lg:bottom-6 right-5 w-13 h-13 rounded-2xl shadow-xl flex items-center justify-center z-40 transition-all cursor-pointer border border-white/15 ${
+          isOpen ? 'bg-[#1F1D1B]' : 'bg-[#0F4C4C] hover:bg-[#0A3939] hover:scale-105'
         }`}
-        aria-label="Open RailBot assistant"
+        aria-label="Open Rule Guide Assistant"
       >
-        {isOpen ? <X size={22} className="text-white" /> : <Bot size={26} className="text-white" />}
+        {isOpen ? <X size={20} className="text-[#FAF6EF]" /> : <Bot size={22} className="text-[#FAF6EF]" />}
       </button>
 
       {isOpen && (
         <div
-          className="fixed bottom-22 right-4 sm:right-6 w-[calc(100vw-2rem)] sm:w-96 bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-700 z-50 flex flex-col overflow-hidden"
-          style={{ height: 'min(520px, calc(100vh - 120px))' }}
+          className="fixed bottom-36 lg:bottom-22 right-4 sm:right-6 w-[calc(100vw-2rem)] sm:w-96 glass-layer-1 rounded-2xl shadow-2xl z-50 flex flex-col overflow-hidden"
+          style={{ height: 'min(520px, calc(100vh - 160px))' }}
         >
-          <div className="bg-gradient-to-r from-indigo-600 to-purple-600 px-5 py-4 flex items-center gap-3">
-            <div className="w-9 h-9 bg-white/20 rounded-xl flex items-center justify-center">
-              <Bot size={20} className="text-white" />
+          <div className="forest-panel px-5 py-4 flex items-center gap-3">
+            <div className="w-9 h-9 bg-white/12 rounded-xl flex items-center justify-center">
+              <Bot size={18} className="text-[#F0C29E]" />
             </div>
             <div>
-              <div className="font-bold text-white flex items-center gap-1.5 text-sm">
-                RailBot <Sparkles size={12} className="text-yellow-300" />
+              <div className="font-bold text-[#FAF6EF] flex items-center gap-1.5 text-sm">
+                Rule Guide Assistant
               </div>
-              <div className="text-indigo-100 text-[11px]">Secure Server-Side Railway Rule Assistant</div>
+              <div className="text-[#CBE0DC] text-[11px]">IREM Vol-I Para 226 &amp; RBE Circular Help</div>
             </div>
           </div>
 
@@ -132,7 +132,7 @@ export default function AIChatbot() {
               <button
                 onClick={() => handleSend()}
                 disabled={loading || !input.trim()}
-                className="w-10 h-10 bg-indigo-600 text-white rounded-xl flex items-center justify-center hover:bg-indigo-700 disabled:opacity-40"
+                className="w-10 h-10 bg-[#0F4C4C] text-[#FAF6EF] rounded-xl flex items-center justify-center hover:bg-[#0A3939] disabled:opacity-40 cursor-pointer"
               >
                 <Send size={16} />
               </button>

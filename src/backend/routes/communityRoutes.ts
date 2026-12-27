@@ -1,0 +1,806 @@
+import express, { Request, Response } from 'express';
+import mongoose from 'mongoose';
+import rateLimit from 'express-rate-limit';
+import { GoogleGenAI } from '@google/genai';
+import { CommunityPost } from '../models/CommunityPost';
+import { TransferRequest } from '../models/TransferRequest';
+import { AuditLog } from '../models/AuditLog';
+import { getSiteConfig } from '../models/SiteConfig';
+import { authenticateJWT, optionalAuth, requireAdmin, type AuthRequest } from '../middlewares/auth';
+import { handleDbFallbackError, maskPhoneNumber, requireDb } from '../middlewares/security';
+import { communityImportSchema } from '../utils/validations';
+import {
+  computeContentHash,
+  computeDedupKey,
+  parseChatDump,
+  type ChatFormat,
+  type ChatSource,
+} from '../services/chatParserService';
+import {
+  NEARBY_ZONES_MAP,
+  areDivisionsNearby,
+  escapeRegex,
+  findZoneByDivision,
+  getAllZonesForDivision,
+  getNearbyDivisions,
+  normalizeDepartment,
+  sanitizeEmployeeDisplayName,
+} from '../../data/railwayMasterData';
+import { isDbConnected } from '../config/db';
+import { cache } from '../services/cacheService';
+import { ENV } from '../config/env';
+
+const router = express.Router();
+
+const importLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 200,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: 'Import rate limit reached. Please wait a few minutes and try again.' },
+  validate: { xForwardedForHeader: false, default: true },
+});
+
+// POST /api/community/parse — ADMIN ONLY bulk parser (offline deterministic + optional Gemini AI)
+// Note: mounted with route-specific 25mb JSON body limit in server.ts; also supports pre-split `messages` chunks for 40MB–250MB exports
+router.post('/parse', authenticateJWT, requireAdmin, async (req: AuthRequest, res: Response, next: any) => {
+  try {
+    const rawText = typeof req.body?.rawText === 'string' ? req.body.rawText : '';
+    const incomingMessages = Array.isArray(req.body?.messages) ? req.body.messages : null;
+    const hasMessagesChunk = Boolean(incomingMessages && incomingMessages.length > 0);
+
+    if (!hasMessagesChunk && (!rawText || rawText.trim().length < 10)) {
+      return res.status(400).json({ message: 'Please upload a chat export file or paste transfer messages first.' });
+    }
+    if (!hasMessagesChunk && rawText.length > 20_000_000) {
+      return res.status(400).json({ message: 'Raw text chunk exceeds 20 MB limit. Use file upload for automatic chunking.' });
+    }
+    if (hasMessagesChunk && incomingMessages!.length > 3000) {
+      return res.status(400).json({ message: 'Chunk exceeds 3,000 messages limit.' });
+    }
+
+    const formatRaw = String(req.body?.format || 'auto');
+    const format: ChatFormat = ['auto', 'whatsapp', 'telegram_json', 'raw'].includes(formatRaw)
+      ? (formatRaw as ChatFormat)
+      : 'auto';
+
+    const sourceRaw = String(req.body?.source || '');
+    const source: ChatSource | undefined = ['whatsapp', 'telegram', 'facebook', 'manual'].includes(sourceRaw)
+      ? (sourceRaw as ChatSource)
+      : undefined;
+
+    const sourceGroup = typeof req.body?.sourceGroup === 'string' ? req.body.sourceGroup.trim().slice(0, 120) : undefined;
+    const sinceDate = typeof req.body?.sinceDate === 'string' && req.body.sinceDate.trim() ? req.body.sinceDate.trim() : undefined;
+    const useAI = Boolean(req.body?.useAI);
+
+    const sanitizedChunks = hasMessagesChunk
+      ? incomingMessages!
+          .filter((m: any) => m && typeof m.text === 'string' && m.text.trim().length > 0)
+          .map((m: any) => ({
+            text: String(m.text).slice(0, 4000),
+            sender: typeof m.sender === 'string' ? m.sender.slice(0, 100) : undefined,
+            postedAt: typeof m.postedAt === 'string' ? m.postedAt : undefined,
+          }))
+      : undefined;
+
+    const parsed = parseChatDump({
+      rawText: hasMessagesChunk ? undefined : rawText,
+      chunks: sanitizedChunks,
+      format,
+      source,
+      sourceGroup,
+      maxPosts: 5000,
+      sinceDate,
+    });
+
+    let aiEnhanced = false;
+    // Optional Gemini enhancement only when explicitly requested, key exists, and payload is manageable
+    if (!hasMessagesChunk && useAI && ENV.GEMINI_API_KEY && rawText.length <= 30_000 && parsed.posts.length < 50) {
+      try {
+        const ai = new GoogleGenAI({ apiKey: ENV.GEMINI_API_KEY });
+        const prompt = `Extract Indian Railways mutual transfer requests from the chat messages below.
+Return ONLY a valid JSON array (no markdown fences). Each item:
+{
+  "senderName": string,
+  "contactMobile": string (10 digits or ""),
+  "hrmsId": string (optional or ""),
+  "zone": string (full Indian Railways zone name like "Northern Railway"),
+  "division": string,
+  "station": string,
+  "department": string,
+  "post": string,
+  "gradePay": string ("1800"|"1900"|"2000"|"2400"|"2800"|"4200"|"4600"|"4800"|"5400"),
+  "category": "UR"|"OBC"|"SC"|"ST"|"EWS",
+  "wantedZones": string[],
+  "wantedDivisions": string[],
+  "wantedStations": string[],
+  "rawMessage": string
+}
+
+Text:
+${rawText.slice(0, 25_000)}`;
+        const response = await ai.models.generateContent({ model: 'gemini-2.5-flash', contents: prompt });
+        const jsonStr = (response.text || '[]').trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
+        const aiArr = JSON.parse(jsonStr);
+        if (Array.isArray(aiArr) && aiArr.length > 0) {
+          const effSource = source || (parsed.stats.detectedFormat === 'telegram_json' ? 'telegram' : 'whatsapp');
+          const effGroup = sourceGroup || 'Railway Mutual Group';
+          const aiPosts = aiArr
+            .filter((item: any) => item && (item.zone || (Array.isArray(item.wantedZones) && item.wantedZones.length > 0)))
+            .map((item: any) => {
+              const zone = String(item.zone || 'Unspecified').trim();
+              const department = normalizeDepartment(String(item.department || 'Operating (Traffic)'));
+              const gradePay = String(item.gradePay || '1800').replace(/[^0-9-]/g, '') || '1800';
+              const wantedZones = Array.isArray(item.wantedZones) ? item.wantedZones.map(String).filter(Boolean) : [];
+              const senderName = String(item.senderName || 'Group Member').slice(0, 80);
+              const contactMobile = String(item.contactMobile || '').replace(/\D/g, '').slice(-10);
+              const rawMessage = String(item.rawMessage || rawText.slice(0, 500)).slice(0, 1950);
+              return {
+                contentHash: computeContentHash({
+                  contactMobile: /^[6-9]\d{9}$/.test(contactMobile) ? contactMobile : undefined,
+                  senderName,
+                  zone,
+                  department,
+                  gradePay,
+                  wantedZones,
+                  rawMessage,
+                }),
+                dedupKey: computeDedupKey({
+                  hrmsId: item.hrmsId ? String(item.hrmsId).toUpperCase().slice(0, 12) : undefined,
+                  contactMobile: /^[6-9]\d{9}$/.test(contactMobile) ? contactMobile : undefined,
+                  senderName,
+                  zone,
+                  division: String(item.division || 'Unspecified').slice(0, 60),
+                  department,
+                  gradePay,
+                  wantedZones,
+                  wantedDivisions: Array.isArray(item.wantedDivisions) ? item.wantedDivisions.map(String) : [],
+                }),
+                source: effSource,
+                sourceGroup: effGroup,
+                senderName,
+                contactMobile: /^[6-9]\d{9}$/.test(contactMobile) ? contactMobile : undefined,
+                hrmsId: item.hrmsId ? String(item.hrmsId).toUpperCase().slice(0, 12) : undefined,
+                zone,
+                division: String(item.division || 'Unspecified').slice(0, 60),
+                station: String(item.station || 'Unspecified').toUpperCase().slice(0, 60),
+                department,
+                post: String(item.post || 'Unspecified').slice(0, 80),
+                gradePay,
+                category: ['UR', 'OBC', 'SC', 'ST', 'EWS'].includes(item.category) ? item.category : 'UR',
+                wantedZones,
+                wantedDivisions: Array.isArray(item.wantedDivisions) ? item.wantedDivisions.map(String) : [],
+                wantedStations: Array.isArray(item.wantedStations) ? item.wantedStations.map((s: any) => String(s).toUpperCase()) : [],
+                rawMessage,
+                confidence: 88,
+                postedAt: new Date().toISOString(),
+                warnings: [],
+              };
+            });
+
+          if (aiPosts.length > 0) {
+            // Prefer AI output when it found at least as many valid posts
+            if (aiPosts.length >= parsed.posts.length) {
+              parsed.posts = aiPosts;
+              parsed.stats.validFound = aiPosts.length;
+              aiEnhanced = true;
+            }
+          }
+        }
+      } catch {
+        // Fallback silently to deterministic parser output
+        aiEnhanced = false;
+      }
+    }
+
+    return res.json({
+      ...parsed,
+      aiEnhanced,
+      aiAvailable: Boolean(ENV.GEMINI_API_KEY),
+    });
+  } catch (err: any) {
+    next(err);
+  }
+});
+
+// POST /api/community/check-existing — Pre-import check returning which contentHashes / dedupKeys already exist
+router.post('/check-existing', authenticateJWT, requireAdmin, requireDb, async (req: AuthRequest, res: Response, next: any) => {
+  try {
+    const contentHashes = Array.isArray(req.body?.contentHashes)
+      ? req.body.contentHashes.filter((h: any) => typeof h === 'string' && h.length >= 16).slice(0, 10_000)
+      : [];
+    const dedupKeys = Array.isArray(req.body?.dedupKeys)
+      ? req.body.dedupKeys.filter((k: any) => typeof k === 'string' && k.length >= 12).slice(0, 10_000)
+      : [];
+
+    if (contentHashes.length === 0 && dedupKeys.length === 0) {
+      return res.json({ existingHashes: [], existingDedupKeys: [] });
+    }
+
+    const orClauses: any[] = [];
+    if (contentHashes.length > 0) orClauses.push({ contentHash: { $in: contentHashes } });
+    if (dedupKeys.length > 0) orClauses.push({ dedupKey: { $in: dedupKeys } });
+
+    const matches = await CommunityPost.find(
+      { $or: orClauses },
+      { contentHash: 1, dedupKey: 1 }
+    )
+      .maxTimeMS(8000)
+      .lean();
+
+    const existingHashes = new Set<string>();
+    const existingDedupKeys = new Set<string>();
+    for (const m of matches as any[]) {
+      if (m.contentHash) existingHashes.add(m.contentHash);
+      if (m.dedupKey) existingDedupKeys.add(m.dedupKey);
+    }
+
+    return res.json({
+      existingHashes: Array.from(existingHashes),
+      existingDedupKeys: Array.from(existingDedupKeys),
+    });
+  } catch (err: any) {
+    next(err);
+  }
+});
+
+// POST /api/community/import — ADMIN ONLY atomic semantic-deduplicated bulkWrite into CommunityPost collection
+router.post('/import', importLimiter, authenticateJWT, requireAdmin, requireDb, async (req: AuthRequest, res: Response, next: any) => {
+  try {
+    const { posts, refreshExisting } = communityImportSchema.parse(req.body);
+    if (posts.length > 1000) {
+      return res.status(400).json({ message: 'Maximum 1,000 posts per batch.' });
+    }
+
+    const siteCfg = await getSiteConfig();
+    const expiryMs = (siteCfg.listingExpiryDays || 90) * 24 * 60 * 60 * 1000;
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + expiryMs);
+
+    // Precompute normalized hashes and semantic dedupKeys for every incoming post
+    const normalized = posts.map((p) => {
+      const normDept = normalizeDepartment(p.department);
+      const cleanMobile = p.contactMobile ? p.contactMobile.replace(/\D/g, '').slice(-10) : '';
+      const validMobile = /^[6-9]\d{9}$/.test(cleanMobile) ? cleanMobile : undefined;
+      const cleanHrms = p.hrmsId ? p.hrmsId.toUpperCase().slice(0, 12) : undefined;
+      const div = p.division?.trim() || 'Unspecified';
+      const contentHash =
+        p.contentHash && p.contentHash.length >= 16
+          ? p.contentHash
+          : computeContentHash({
+              contactMobile: validMobile,
+              senderName: p.senderName,
+              zone: p.zone,
+              department: normDept,
+              gradePay: p.gradePay,
+              wantedZones: p.wantedZones,
+              rawMessage: p.rawMessage,
+            });
+      const dedupKey =
+        p.dedupKey && p.dedupKey.length >= 12
+          ? p.dedupKey
+          : computeDedupKey({
+              hrmsId: cleanHrms,
+              contactMobile: validMobile,
+              senderName: p.senderName,
+              zone: p.zone,
+              division: div,
+              department: normDept,
+              gradePay: p.gradePay,
+              wantedZones: p.wantedZones,
+              wantedDivisions: p.wantedDivisions || [],
+            });
+      const parsedDate = p.postedAt ? new Date(p.postedAt) : now;
+      const postedAt = Number.isNaN(parsedDate.getTime()) ? now : parsedDate;
+
+      return { p, normDept, validMobile, cleanHrms, div, contentHash, dedupKey, postedAt };
+    });
+
+    // Single indexed query to identify both exact and semantic duplicates already in DB
+    const allHashes = normalized.map((n) => n.contentHash);
+    const allDedupKeys = normalized.map((n) => n.dedupKey);
+    const existingDocs = await CommunityPost.find(
+      { $or: [{ contentHash: { $in: allHashes } }, { dedupKey: { $in: allDedupKeys } }] },
+      { _id: 1, contentHash: 1, dedupKey: 1 }
+    ).lean();
+
+    const existingHashSet = new Set<string>();
+    const existingDedupMap = new Map<string, any>();
+    for (const doc of existingDocs as any[]) {
+      if (doc.contentHash) existingHashSet.add(doc.contentHash);
+      if (doc.dedupKey) existingDedupMap.set(doc.dedupKey, doc._id);
+    }
+
+    const insertOps: any[] = [];
+    const refreshOps: any[] = [];
+    const batchSeenDedup = new Set<string>();
+    let duplicatesSkipped = 0;
+
+    for (const n of normalized) {
+      const matchedIdByDedup = existingDedupMap.get(n.dedupKey);
+      const isExisting = existingHashSet.has(n.contentHash) || Boolean(matchedIdByDedup) || batchSeenDedup.has(n.dedupKey);
+
+      if (isExisting) {
+        duplicatesSkipped++;
+        if (refreshExisting && matchedIdByDedup) {
+          refreshOps.push({
+            updateOne: {
+              filter: { _id: matchedIdByDedup },
+              update: {
+                $set: { isActive: true, expiresAt },
+                $max: { postedAt: n.postedAt },
+              },
+            },
+          });
+        }
+        continue;
+      }
+
+      batchSeenDedup.add(n.dedupKey);
+      insertOps.push({
+        updateOne: {
+          filter: { contentHash: n.contentHash },
+          update: {
+            $setOnInsert: {
+              contentHash: n.contentHash,
+              dedupKey: n.dedupKey,
+              source: n.p.source,
+              sourceGroup: n.p.sourceGroup || 'Railway Mutual Group',
+              senderName: n.p.senderName.trim(),
+              contactMobile: n.validMobile,
+              hrmsId: n.cleanHrms,
+              zone: n.p.zone.trim(),
+              division: n.div,
+              station: (n.p.station?.trim() || 'Unspecified').toUpperCase(),
+              department: n.normDept,
+              post: n.p.post?.trim() || 'Unspecified',
+              gradePay: n.p.gradePay.trim(),
+              category: n.p.category || 'UR',
+              wantedZones: n.p.wantedZones || [],
+              wantedDivisions: n.p.wantedDivisions || [],
+              wantedStations: (n.p.wantedStations || []).map((s) => s.toUpperCase()),
+              rawMessage: (n.p.rawMessage || 'Imported mutual transfer post').slice(0, 2000),
+              confidence: n.p.confidence ?? 70,
+              postedAt: n.postedAt,
+              importedBy: new mongoose.Types.ObjectId(req.user!.userId),
+              isActive: true,
+              reportCount: 0,
+              reportedBy: [],
+              expiresAt,
+            },
+          },
+          upsert: true,
+        },
+      });
+    }
+
+    let inserted = 0;
+    if (insertOps.length > 0) {
+      const bulkRes = await CommunityPost.bulkWrite(insertOps, { ordered: false });
+      inserted = bulkRes.upsertedCount || 0;
+      duplicatesSkipped += Math.max(0, insertOps.length - inserted);
+    }
+
+    let refreshed = 0;
+    if (refreshOps.length > 0) {
+      const refRes = await CommunityPost.bulkWrite(refreshOps, { ordered: false });
+      refreshed = refRes.modifiedCount || 0;
+    }
+
+    await AuditLog.create({
+      actorId: req.user!.userId,
+      actorHrmsId: req.user!.hrmsId,
+      action: 'COMMUNITY_BULK_IMPORT',
+      meta: { totalProcessed: posts.length, inserted, refreshed, duplicatesSkipped },
+    }).catch(() => {});
+
+    cache.invalidate('stats:');
+    cache.invalidate('community:');
+    cache.invalidate('matches:');
+    cache.invalidate('smart:');
+    cache.invalidate('analytics:');
+
+    return res.status(201).json({
+      message: `Imported ${inserted} new listing(s). ${duplicatesSkipped} existing/duplicate(s) skipped${refreshed > 0 ? ` (${refreshed} refreshed)` : ''}.`,
+      inserted,
+      refreshed,
+      duplicatesSkipped,
+      totalProcessed: posts.length,
+    });
+  } catch (err: any) {
+    next(err);
+  }
+});
+
+// GET /api/community/posts — High-scale searchable feed with optional "Match My Profile" reverse-route lookup
+router.get('/posts', optionalAuth, async (req: AuthRequest, res: Response, next: any) => {
+  try {
+    if (!isDbConnected()) {
+      return res.json({ items: [], total: 0, page: 1, limit: 15, hasMore: false, source: 'offline' });
+    }
+
+    const zone = typeof req.query.zone === 'string' ? req.query.zone.trim() : '';
+    const division = typeof req.query.division === 'string' ? req.query.division.trim() : '';
+    const wantedZone = typeof req.query.wantedZone === 'string' ? req.query.wantedZone.trim() : '';
+    const wantedDivision = typeof req.query.wantedDivision === 'string' ? req.query.wantedDivision.trim() : '';
+    const includeNearby = req.query.includeNearby === 'true';
+    const department = typeof req.query.department === 'string' ? req.query.department.trim() : '';
+    const gradePay = typeof req.query.gradePay === 'string' ? req.query.gradePay.trim() : '';
+    const category = typeof req.query.category === 'string' ? req.query.category.trim() : '';
+    const sourceFilter = typeof req.query.source === 'string' ? req.query.source.trim() : '';
+    const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 80) : '';
+    const matchMyProfile = req.query.matchMyProfile === 'true';
+    const page = Math.max(1, parseInt(String(req.query.page || '1'), 10) || 1);
+    const limit = Math.max(1, Math.min(50, parseInt(String(req.query.limit || '15'), 10) || 15));
+
+    const query: Record<string, any> = { isActive: true };
+    const andClauses: any[] = [];
+    let myReqRef: any = null;
+
+    if (matchMyProfile && req.user) {
+      const myReq = await TransferRequest.findOne({ userId: req.user.userId, isActive: true })
+        .maxTimeMS(5000)
+        .lean();
+      if (!myReq || !myReq.wantedZones?.length) {
+        return res.json({ items: [], total: 0, page, limit, hasMore: false, matchedToProfile: true });
+      }
+      myReqRef = myReq;
+
+      const wantedZoneSet = new Set<string>(myReq.wantedZones);
+      for (const wd of myReq.wantedDivisions || []) {
+        for (const z of getAllZonesForDivision(wd)) wantedZoneSet.add(z);
+      }
+      const myZoneSet = new Set<string>([myReq.zone, ...getAllZonesForDivision(myReq.division)]);
+
+      if (includeNearby) {
+        for (const wd of myReq.wantedDivisions || []) {
+          for (const nd of getNearbyDivisions(wd)) wantedZoneSet.add(nd.zone);
+        }
+        for (const wz of myReq.wantedZones) {
+          for (const nz of NEARBY_ZONES_MAP[wz] || []) wantedZoneSet.add(nz);
+        }
+        for (const nd of getNearbyDivisions(myReq.division, myReq.zone)) {
+          myZoneSet.add(nd.zone);
+        }
+      }
+
+      query.zone = { $in: Array.from(wantedZoneSet) };
+      query.wantedZones = { $in: Array.from(myZoneSet) };
+      query.department = myReq.department;
+      query.gradePay = myReq.gradePay;
+    } else {
+      if (zone && !includeNearby) query.zone = zone;
+      if (division) {
+        if (includeNearby) {
+          const near = getNearbyDivisions(division, zone || undefined).map((d) => d.division);
+          const divRegexes = [division, ...near].map((d) => new RegExp(escapeRegex(d), 'i'));
+          query.division = { $in: divRegexes };
+        } else {
+          query.division = new RegExp(escapeRegex(division), 'i');
+        }
+      } else if (zone && includeNearby) {
+        query.zone = { $in: [zone, ...(NEARBY_ZONES_MAP[zone] || [])] };
+      }
+
+      if (wantedZone && !wantedDivision) {
+        query.wantedZones = includeNearby
+          ? { $in: [wantedZone, ...(NEARBY_ZONES_MAP[wantedZone] || [])] }
+          : wantedZone;
+      }
+      if (wantedDivision) {
+        if (includeNearby) {
+          const nearW = getNearbyDivisions(wantedDivision, wantedZone || undefined).map((d) => d.division);
+          const wRegexes = [wantedDivision, ...nearW].map((d) => new RegExp(escapeRegex(d), 'i'));
+          andClauses.push({
+            $or: [
+              { wantedDivisions: { $in: wRegexes } },
+              ...(wantedZone ? [{ wantedZones: wantedZone }] : []),
+            ],
+          });
+        } else {
+          andClauses.push({
+            $or: [
+              { wantedDivisions: new RegExp(escapeRegex(wantedDivision), 'i') },
+              ...(wantedZone ? [{ wantedZones: wantedZone, wantedDivisions: { $size: 0 } }] : []),
+            ],
+          });
+        }
+      }
+
+      if (department) query.department = normalizeDepartment(department);
+      if (gradePay) query.gradePay = gradePay;
+      if (category) query.category = category;
+    }
+
+    if (['whatsapp', 'telegram', 'facebook', 'manual'].includes(sourceFilter)) {
+      query.source = sourceFilter;
+    }
+
+    if (q) {
+      const safe = new RegExp(escapeRegex(q), 'i');
+      andClauses.push({
+        $or: [
+          { station: safe },
+          { division: safe },
+          { post: safe },
+          { senderName: safe },
+          { rawMessage: safe },
+          { sourceGroup: safe },
+        ],
+      });
+    }
+    if (andClauses.length > 0) query.$and = andClauses;
+
+    const skip = (page - 1) * limit;
+    // Fetch a slightly wider window when ranking against user's profile so best matches rise to top
+    const fetchLimit = myReqRef ? Math.min(120, Math.max(limit * 3, 60)) : limit;
+    const fetchSkip = myReqRef ? 0 : skip;
+
+    const [items, total] = await Promise.all([
+      CommunityPost.find(query)
+        .sort({ postedAt: -1, createdAt: -1 })
+        .skip(fetchSkip)
+        .limit(fetchLimit)
+        .maxTimeMS(5000)
+        .lean(),
+      CommunityPost.countDocuments(query).maxTimeMS(5000),
+    ]);
+
+    const scoreAgainstProfile = (item: any) => {
+      if (!myReqRef) return null;
+      const myDivCanon = (findZoneByDivision(myReqRef.division)?.division || myReqRef.division || '').toLowerCase();
+      const postDivCanon = (findZoneByDivision(item.division)?.division || item.division || '').toLowerCase();
+      const myWantedDivs = (myReqRef.wantedDivisions || []).map((d: string) =>
+        (findZoneByDivision(d)?.division || d).toLowerCase()
+      );
+      const postWantedDivs = (item.wantedDivisions || []).map((d: string) =>
+        (findZoneByDivision(d)?.division || d).toLowerCase()
+      );
+
+      const postDivMatchesMyWanted =
+        myWantedDivs.length > 0 && myWantedDivs.includes(postDivCanon);
+      const postWantsMyDiv =
+        postWantedDivs.length > 0 && postWantedDivs.includes(myDivCanon);
+      const postInMyWantedZone = (myReqRef.wantedZones || []).includes(item.zone);
+      const postWantsMyZone = (item.wantedZones || []).includes(myReqRef.zone);
+
+      let score = 60;
+      let tier: 'exact-swap' | 'exact' | 'zone-match' | 'nearby' = 'nearby';
+      let reason = `Nearby • ${item.division && item.division !== 'Unspecified' ? `${item.division} Division` : item.zone}`;
+
+      if (postDivMatchesMyWanted && postWantsMyDiv) {
+        score = 98;
+        tier = 'exact-swap';
+        reason = 'Exact Division Swap';
+      } else if (
+        (postDivMatchesMyWanted && (postWantedDivs.length === 0 || postWantsMyZone)) ||
+        (postWantsMyDiv && (myWantedDivs.length === 0 || postInMyWantedZone))
+      ) {
+        score = 88;
+        tier = 'exact';
+        reason = 'Exact Route Match';
+      } else if (postInMyWantedZone && postWantsMyZone) {
+        score = 76;
+        tier = 'zone-match';
+        reason = 'Same Zone Swap';
+      } else {
+        const nearWant = myWantedDivs.some((wd: string) => areDivisionsNearby(wd, item.division));
+        const nearFrom = postWantedDivs.some((pd: string) => areDivisionsNearby(pd, myReqRef.division));
+        score = nearWant || nearFrom ? 68 : 62;
+        tier = 'nearby';
+        reason = `Nearby • ${item.division && item.division !== 'Unspecified' ? `${item.division} Division` : item.zone}`;
+      }
+
+      // IREM SC/ST reservation roster warning check
+      let categoryWarning: string | undefined;
+      const myCat = String(myReqRef.category || 'UR');
+      const postCat = String(item.category || 'UR');
+      if (['SC', 'ST'].includes(myCat) && myCat !== postCat) {
+        score = Math.max(30, score - 18);
+        categoryWarning = `Category ${myCat} ↔ ${postCat}: Verify reservation roster eligibility (RBE 131/2017).`;
+      } else if (myCat === postCat) {
+        score = Math.min(100, score + 2);
+      }
+
+      return { score, tier, reason, categoryWarning };
+    };
+
+    const isAuthenticated = Boolean(req.user);
+    const isAdmin = req.user?.role === 'admin';
+    let sanitizedItems = items.map((item: any) => {
+      const rank = scoreAgainstProfile(item);
+      const base: any = {
+        _id: item._id,
+        senderName: sanitizeEmployeeDisplayName(item.senderName, item.post, item.division),
+        hrmsId: item.hrmsId,
+        zone: item.zone,
+        division: item.division,
+        station: item.station,
+        department: item.department,
+        post: item.post,
+        gradePay: item.gradePay,
+        category: item.category,
+        wantedZones: item.wantedZones,
+        wantedDivisions: item.wantedDivisions,
+        wantedStations: item.wantedStations,
+        confidence: item.confidence,
+        postedAt: item.postedAt,
+        createdAt: item.createdAt,
+        status: 'Active',
+        contactMobile: item.contactMobile
+          ? isAuthenticated
+            ? item.contactMobile
+            : maskPhoneNumber(item.contactMobile)
+          : undefined,
+        phoneLocked: Boolean(item.contactMobile && !isAuthenticated),
+      };
+      if (rank) {
+        base.matchScore = rank.score;
+        base.matchTier = rank.tier;
+        base.matchReason = rank.reason;
+        if (rank.categoryWarning) base.categoryWarning = rank.categoryWarning;
+      }
+      if (isAdmin) {
+        base.rawMessage = item.rawMessage;
+        base.source = item.source;
+        base.sourceGroup = item.sourceGroup;
+        base.importedBy = item.importedBy;
+        base.reportCount = item.reportCount;
+      }
+      return base;
+    });
+
+    if (myReqRef) {
+      sanitizedItems.sort((a: any, b: any) => (b.matchScore || 0) - (a.matchScore || 0));
+      sanitizedItems = sanitizedItems.slice(skip, skip + limit);
+    }
+
+    return res.json({
+      items: sanitizedItems,
+      total,
+      page,
+      limit,
+      hasMore: skip + items.length < total,
+      matchedToProfile: matchMyProfile && Boolean(req.user),
+    });
+  } catch (err: any) {
+    if (handleDbFallbackError(err)) {
+      return res.json({ items: [], total: 0, page: 1, limit: 15, hasMore: false, source: 'offline' });
+    }
+    next(err);
+  }
+});
+
+// POST /api/community/posts/:id/report — Crowd-moderated outdated/spam reporting
+router.post('/posts/:id/report', authenticateJWT, requireDb, async (req: AuthRequest, res: Response, next: any) => {
+  try {
+    const post = await CommunityPost.findById(req.params.id);
+    if (!post) return res.status(404).json({ message: 'Post not found.' });
+
+    const reporter = req.user!.hrmsId.toUpperCase();
+    if (post.reportedBy.includes(reporter)) {
+      return res.status(409).json({ message: 'You have already reported this post.' });
+    }
+
+    post.reportedBy.push(reporter);
+    post.reportCount = post.reportedBy.length;
+    if (post.reportCount >= 3) {
+      post.isActive = false;
+    }
+    await post.save();
+
+    cache.invalidate('stats:');
+    return res.json({
+      message: post.isActive
+        ? 'Thank you for reporting. This post will be reviewed.'
+        : 'Post has been automatically hidden after 3 community reports.',
+      reportCount: post.reportCount,
+      hidden: !post.isActive,
+    });
+  } catch (err: any) {
+    next(err);
+  }
+});
+
+// DELETE /api/community/posts/:id — Admin or original importer
+router.delete('/posts/:id', authenticateJWT, requireDb, async (req: AuthRequest, res: Response, next: any) => {
+  try {
+    const post = await CommunityPost.findById(req.params.id);
+    if (!post) return res.status(404).json({ message: 'Post not found.' });
+
+    const isOwner = post.importedBy && String(post.importedBy) === req.user!.userId;
+    if (req.user!.role !== 'admin' && !isOwner) {
+      return res.status(403).json({ message: 'Forbidden: Only admins or the importer can delete this post.' });
+    }
+
+    await CommunityPost.deleteOne({ _id: post._id });
+    cache.invalidate('stats:');
+    return res.json({ success: true });
+  } catch (err: any) {
+    next(err);
+  }
+});
+
+// POST /api/community/telegram-webhook — Optional live Telegram Bot ingestion endpoint
+router.post('/telegram-webhook', async (req: Request, res: Response) => {
+  if (!ENV.TELEGRAM_WEBHOOK_SECRET) {
+    return res.status(503).json({ message: 'Telegram webhook is not configured on this server.' });
+  }
+
+  const secretHeader = String(req.headers['x-telegram-bot-api-secret-token'] || '');
+  if (!secretHeader || secretHeader !== ENV.TELEGRAM_WEBHOOK_SECRET) {
+    return res.status(401).json({ message: 'Invalid webhook secret token.' });
+  }
+
+  if (!isDbConnected()) {
+    return res.status(200).json({ ok: true, skipped: 'db_offline' });
+  }
+
+  try {
+    const msg = req.body?.message || req.body?.channel_post;
+    const text = String(msg?.text || msg?.caption || '').trim();
+    if (!text || text.length < 20) {
+      return res.status(200).json({ ok: true, skipped: 'empty_or_short' });
+    }
+
+    const groupTitle = String(msg?.chat?.title || 'Telegram Mutual Group').slice(0, 120);
+    const sender = [msg?.from?.first_name, msg?.from?.last_name].filter(Boolean).join(' ').trim();
+    const parsed = parseChatDump({
+      rawText: text,
+      format: 'raw',
+      source: 'telegram',
+      sourceGroup: groupTitle,
+      maxPosts: 3,
+    });
+
+    const expiresAt = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000);
+    let saved = 0;
+
+    for (const p of parsed.posts) {
+      if (p.confidence < 55) continue;
+      const result = await CommunityPost.updateOne(
+        { contentHash: p.contentHash },
+        {
+          $setOnInsert: {
+            contentHash: p.contentHash,
+            source: 'telegram',
+            sourceGroup: groupTitle,
+            senderName: p.senderName !== 'Group Member' ? p.senderName : sender || 'Telegram Member',
+            contactMobile: p.contactMobile,
+            hrmsId: p.hrmsId,
+            zone: p.zone,
+            division: p.division,
+            station: p.station,
+            department: p.department,
+            post: p.post,
+            gradePay: p.gradePay,
+            category: p.category,
+            wantedZones: p.wantedZones,
+            wantedDivisions: p.wantedDivisions,
+            wantedStations: p.wantedStations,
+            rawMessage: p.rawMessage,
+            confidence: p.confidence,
+            postedAt: msg?.date ? new Date(msg.date * 1000) : new Date(),
+            isActive: true,
+            reportCount: 0,
+            reportedBy: [],
+            expiresAt,
+          },
+        },
+        { upsert: true }
+      );
+      if (result.upsertedCount) saved++;
+    }
+
+    if (saved > 0) {
+      cache.invalidate('stats:');
+      cache.invalidate('community:');
+    }
+    return res.status(200).json({ ok: true, saved });
+  } catch (err: any) {
+    console.error('[TelegramWebhookError]', err?.message || err);
+    return res.status(200).json({ ok: true, saved: 0 });
+  }
+});
+
+export default router;

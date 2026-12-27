@@ -14,10 +14,10 @@ export default function MatchProbabilityScore({
   const strokeColor = score >= 80 ? 'text-emerald-400' : score >= 55 ? 'text-amber-400' : 'text-rose-400';
 
   return (
-    <div className="bg-gradient-to-br from-slate-900 to-indigo-950 rounded-2xl p-6 text-white border border-indigo-900/50 shadow-lg">
+    <div className="rail-dot-grid rounded-2xl p-6 text-white border border-slate-800 shadow-lg">
       <div className="flex items-center justify-between mb-5">
-        <h3 className="font-bold text-base flex items-center gap-2 text-indigo-100">
-          <Sparkles className="text-indigo-400" size={18} /> Deterministic Rule Score
+        <h3 className="font-bold text-base flex items-center gap-2 text-slate-100">
+          <Sparkles className="text-amber-400" size={18} /> IREM Eligibility Score
         </h3>
         <span
           className={`px-3 py-1 rounded-full text-xs font-bold border ${

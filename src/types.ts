@@ -60,6 +60,8 @@ export interface Employee {
   medicalCategory?: MedicalCategory;
   recruitmentType?: RecruitmentType;
   isVerified?: boolean;
+  listingType?: 'hrms' | 'pool';
+  contactMobile?: string;
   wantedZones: string[];
   wantedDivisions?: string[];
   wantedStations?: string[];
@@ -71,6 +73,7 @@ export interface MatchCycle {
   cycle: Employee[];
   type: '2-way' | '3-way' | '4-way';
   matchScore: number;
+  locationMatchType?: 'exact' | 'zone' | 'nearby';
   isEligible?: boolean;
   requiresReversion?: boolean;
   summary?: string;
@@ -80,5 +83,6 @@ export interface MatchCycle {
     score: number;
     isEligible: boolean;
     requiresReversion: boolean;
+    locationTier?: 'exact_station' | 'exact_division' | 'zone_open' | 'nearby_division';
   }>;
 }

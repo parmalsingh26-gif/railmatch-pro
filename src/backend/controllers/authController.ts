@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import { User } from '../models/User';
@@ -11,6 +12,70 @@ import { normalizeDepartment } from '../../data/railwayMasterData';
 import { cache } from '../services/cacheService';
 
 const BCRYPT_ROUNDS = 10;
+const MAX_FAILED_ATTEMPTS = 5;
+const LOCK_DURATION_MS = 15 * 60 * 1000;
+
+function timingSafeSecretMatch(provided: string, expected: string): boolean {
+  const h1 = crypto.createHash('sha256').update(String(provided)).digest();
+  const h2 = crypto.createHash('sha256').update(String(expected)).digest();
+  return crypto.timingSafeEqual(h1, h2);
+}
+
+/**
+ * Ensures the .env-configured primary Admin account exists and stays in sync
+ * with ENV.ADMIN_HRMS_ID / ENV.ADMIN_PASSWORD (zero manual signup required).
+ */
+export async function ensureEnvAdminUser() {
+  if (!ENV.ADMIN_HRMS_ID || ENV.ADMIN_PASSWORD.length < 6) {
+    return null;
+  }
+  try {
+    const adminId = ENV.ADMIN_HRMS_ID.toUpperCase();
+    let adminUser = await User.findOne({ hrmsId: adminId }).select('+password');
+    const passwordHash = await bcrypt.hash(ENV.ADMIN_PASSWORD, BCRYPT_ROUNDS);
+
+    if (!adminUser) {
+      adminUser = await User.create({
+        hrmsId: adminId,
+        name: ENV.ADMIN_NAME || 'Portal Administrator',
+        mobile: '9999999999',
+        password: passwordHash,
+        role: 'admin',
+        status: 'Verified',
+        isVerified: true,
+        failedLoginAttempts: 0,
+        lockUntil: null,
+      });
+      console.log(`🛡️  Admin account synced from .env (${adminId}) — ready for direct sign-in.`);
+    } else {
+      let dirty = false;
+      if (adminUser.role !== 'admin') {
+        adminUser.role = 'admin';
+        dirty = true;
+      }
+      if (adminUser.status === 'Suspended') {
+        adminUser.status = 'Verified';
+        dirty = true;
+      }
+      if (!adminUser.isVerified) {
+        adminUser.isVerified = true;
+        dirty = true;
+      }
+      if (!adminUser.password || !(await bcrypt.compare(ENV.ADMIN_PASSWORD, adminUser.password))) {
+        adminUser.password = passwordHash;
+        dirty = true;
+      }
+      if (dirty) {
+        await adminUser.save();
+        console.log(`🛡️  Admin account updated from .env (${adminId}).`);
+      }
+    }
+    return adminUser;
+  } catch (err: any) {
+    console.warn('[AdminEnvSync] Skipped:', err?.message || err);
+    return null;
+  }
+}
 
 export function serializeUserSafe(user: any, includePrivate: boolean = false) {
   const obj = typeof user?.toObject === 'function' ? user.toObject() : { ...user };
@@ -26,6 +91,16 @@ export const registerAndOnboard = async (req: Request, res: Response, next: any)
     const data = onboardSchema.parse(req.body);
     const normalizedHrmsId = data.hrmsId.toUpperCase();
     const normalizedDept = normalizeDepartment(data.department);
+
+    // Prevent public registration from claiming the reserved .env Admin ID
+    if (
+      (ENV.ADMIN_HRMS_ID && normalizedHrmsId === ENV.ADMIN_HRMS_ID) ||
+      (ENV.ADMIN_PASSWORD.length >= 6 && ENV.ADMIN_HRMS_IDS.includes(normalizedHrmsId))
+    ) {
+      return res.status(403).json({
+        message: 'This HRMS ID is reserved for portal administration. Sign in directly using administrator credentials.',
+      });
+    }
 
     const existing = await User.findOne({ hrmsId: normalizedHrmsId });
     if (existing) {
@@ -93,6 +168,7 @@ export const registerAndOnboard = async (req: Request, res: Response, next: any)
 
     cache.invalidate('stats:');
     cache.invalidate('analytics:');
+    cache.invalidate('matches:');
 
     const token = signToken({
       hrmsId: user.hrmsId,
@@ -115,36 +191,113 @@ export const loginUser = async (req: Request, res: Response, next: any) => {
   try {
     const data = loginSchema.parse(req.body);
     const normalizedHrmsId = data.hrmsId.toUpperCase();
+    const isEnvAdminMatch =
+      Boolean(ENV.ADMIN_HRMS_ID) &&
+      ENV.ADMIN_PASSWORD.length >= 6 &&
+      normalizedHrmsId === ENV.ADMIN_HRMS_ID;
 
-    const user = await User.findOne({ hrmsId: normalizedHrmsId }).select('+password');
+    let user = await User.findOne({ hrmsId: normalizedHrmsId }).select('+password');
+
+    // Zero-signup direct Admin login from .env credentials
+    if (!user && isEnvAdminMatch) {
+      user = await ensureEnvAdminUser();
+    }
+
     if (!user) {
       return res.status(401).json({ message: 'Invalid HRMS ID or password.' });
     }
-    if (user.status === 'Suspended') {
+    if (user.status === 'Suspended' && !isEnvAdminMatch) {
       return res.status(403).json({ message: 'This account has been suspended by administration.' });
     }
-    if (!user.password) {
+    if (user.lockUntil && new Date(user.lockUntil).getTime() > Date.now()) {
+      const minsLeft = Math.max(1, Math.ceil((new Date(user.lockUntil).getTime() - Date.now()) / 60_000));
+      return res.status(423).json({
+        message: `Account temporarily locked due to multiple failed attempts. Try again in ${minsLeft} minute(s).`,
+        lockedUntil: user.lockUntil,
+      });
+    }
+    if (!user.password && !isEnvAdminMatch) {
       return res.status(401).json({
         message: 'This profile was imported without a password. Please contact admin to reset access.',
       });
     }
 
-    const isMatch = await bcrypt.compare(data.password, user.password);
+    const recordFailedAttempt = async (reason: string) => {
+      user!.failedLoginAttempts = (user!.failedLoginAttempts || 0) + 1;
+      if (user!.failedLoginAttempts >= MAX_FAILED_ATTEMPTS) {
+        user!.lockUntil = new Date(Date.now() + LOCK_DURATION_MS);
+        await AuditLog.create({
+          actorId: user!._id,
+          actorHrmsId: user!.hrmsId,
+          action: user!.role === 'admin' ? 'ADMIN_LOGIN_LOCKED' : 'USER_LOGIN_LOCKED',
+          meta: { reason, ip: req.ip, userAgent: req.headers['user-agent'] },
+        }).catch(() => {});
+      } else if (user!.role === 'admin') {
+        await AuditLog.create({
+          actorId: user!._id,
+          actorHrmsId: user!.hrmsId,
+          action: reason,
+          meta: { attempts: user!.failedLoginAttempts, ip: req.ip, userAgent: req.headers['user-agent'] },
+        }).catch(() => {});
+      }
+      await user!.save();
+    };
+
+    const isMatch = isEnvAdminMatch
+      ? timingSafeSecretMatch(data.password, ENV.ADMIN_PASSWORD)
+      : await bcrypt.compare(data.password, user.password!);
+
     if (!isMatch) {
+      await recordFailedAttempt('ADMIN_LOGIN_FAILED_PASSWORD');
       return res.status(401).json({ message: 'Invalid HRMS ID or password.' });
     }
 
+    // Keep env admin role/status/hash synchronized seamlessly
+    if (isEnvAdminMatch) {
+      user.role = 'admin';
+      user.isVerified = true;
+      user.status = 'Verified';
+    }
+
+    // 2-Factor Admin Security PIN verification (when configured in .env)
+    if (user.role === 'admin' && ENV.ADMIN_SECURITY_PIN.length >= 4) {
+      if (!data.adminPin) {
+        return res.json({
+          requireAdminPin: true,
+          message: 'Admin account verified. Enter your Admin Security PIN to complete sign-in.',
+        });
+      }
+      if (!timingSafeSecretMatch(data.adminPin, ENV.ADMIN_SECURITY_PIN)) {
+        await recordFailedAttempt('ADMIN_PIN_FAILED');
+        return res.status(401).json({ message: 'Invalid Admin Security PIN.' });
+      }
+    }
+
+    user.failedLoginAttempts = 0;
+    user.lockUntil = null;
     user.lastLoginAt = new Date();
     await user.save();
 
+    if (user.role === 'admin') {
+      await AuditLog.create({
+        actorId: user._id,
+        actorHrmsId: user.hrmsId,
+        action: 'ADMIN_LOGIN_SUCCESS',
+        meta: { ip: req.ip, userAgent: req.headers['user-agent'], pinUsed: ENV.ADMIN_SECURITY_PIN.length >= 4 },
+      }).catch(() => {});
+    }
+
     const transferRequest = await TransferRequest.findOne({ userId: user._id, isActive: true });
 
-    const token = signToken({
-      hrmsId: user.hrmsId,
-      userId: String(user._id),
-      role: user.role,
-      name: user.name,
-    });
+    const token = signToken(
+      {
+        hrmsId: user.hrmsId,
+        userId: String(user._id),
+        role: user.role,
+        name: user.name,
+      },
+      user.role === 'admin' ? ENV.ADMIN_JWT_EXPIRES_IN : ENV.JWT_EXPIRES_IN
+    );
 
     return res.json({
       user: serializeUserSafe(user, true),

@@ -83,6 +83,7 @@ export const updateUserProfile = async (req: AuthRequest, res: Response, next: a
 
     cache.invalidate('stats:');
     cache.invalidate('analytics:');
+    cache.invalidate('matches:');
 
     return res.json({
       user: serializeUserSafe(user, true),

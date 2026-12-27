@@ -1,12 +1,22 @@
 import { Request, Response } from 'express';
 import { TransferRequest } from '../models/TransferRequest';
+import { CommunityPost } from '../models/CommunityPost';
+import { getSiteConfig } from '../models/SiteConfig';
 import { findMatchCycles, type CandidateEmployee } from '../services/matchmakingService';
 import { checkAdvancedEligibility } from '../../../advancedEligibilityChecker';
 import { RailwayRuleEngine } from '../../railwayRuleEngine';
-import { escapeRegex, normalizeDepartment } from '../../data/railwayMasterData';
+import {
+  NEARBY_ZONES_MAP,
+  escapeRegex,
+  getAllZonesForDivision,
+  getNearbyDivisions,
+  normalizeDepartment,
+  sanitizeEmployeeDisplayName,
+} from '../../data/railwayMasterData';
 import type { AuthRequest } from '../middlewares/auth';
 import { isDbConnected } from '../config/db';
-import { handleDbFallbackError } from '../middlewares/security';
+import { handleDbFallbackError, maskPhoneNumber } from '../middlewares/security';
+import { cache } from '../services/cacheService';
 
 function mapRequestToCandidate(r: any): CandidateEmployee | null {
   if (!r?.userId) return null;
@@ -36,55 +46,224 @@ function mapRequestToCandidate(r: any): CandidateEmployee | null {
     hasQuarters: Boolean(u.hasQuarters),
     hasPendingVigilanceOrDAR: Boolean(u.hasPendingVigilanceOrDAR),
     isVerified: Boolean(u.isVerified),
+    listingType: 'hrms',
     wantedZones: Array.isArray(r.wantedZones) ? r.wantedZones : [],
     wantedDivisions: Array.isArray(r.wantedDivisions) ? r.wantedDivisions : [],
     wantedStations: Array.isArray(r.wantedStations) ? r.wantedStations : [],
   };
 }
 
+function mapPoolPostToCandidate(p: any, isAuthenticated: boolean, maskGuests: boolean): CandidateEmployee | null {
+  if (!p?.zone || !Array.isArray(p.wantedZones) || p.wantedZones.length === 0) return null;
+  const rawMob = p.contactMobile ? String(p.contactMobile) : undefined;
+  return {
+    id: `pool-${p._id}`,
+    userId: `pool-user-${p._id}`,
+    hrmsId: p.hrmsId || `POOL${String(p._id).slice(-5).toUpperCase()}`,
+    name: sanitizeEmployeeDisplayName(p.senderName, p.post, p.division),
+    zone: p.zone,
+    division: p.division || 'Unspecified',
+    station: p.station || 'Unspecified',
+    department: normalizeDepartment(p.department),
+    post: p.post || 'Unspecified',
+    gradePay: String(p.gradePay),
+    category: p.category || 'UR',
+    appointedAgainstCategory: p.category || 'UR',
+    recruitmentType: 'Direct Recruitment (RRB/RRC)',
+    medicalCategory: 'B1',
+    educationalQualifications: [],
+    probationCompleted: true,
+    isPromoted: false,
+    initialGradePay: String(p.gradePay),
+    initialPost: p.post || 'Unspecified',
+    isPwBD: false,
+    spouseGround: false,
+    hasQuarters: false,
+    hasPendingVigilanceOrDAR: false,
+    isVerified: false,
+    listingType: 'pool',
+    contactMobile: rawMob ? (!isAuthenticated && maskGuests ? maskPhoneNumber(rawMob) : rawMob) : undefined,
+    wantedZones: p.wantedZones,
+    wantedDivisions: Array.isArray(p.wantedDivisions) ? p.wantedDivisions : [],
+    wantedStations: Array.isArray(p.wantedStations) ? p.wantedStations : [],
+  };
+}
+
 export const getMatches = async (req: AuthRequest, res: Response, next: any) => {
   try {
     if (!isDbConnected()) {
-      return res.json({ matches: [], total: 0, source: 'offline' });
+      return res.json({ matches: [], total: 0, groupMatchesCount: 0, source: 'offline' });
     }
 
+    const siteCfg = await getSiteConfig();
     const typeFilter = String(req.query.type || 'all');
     const onlyEligible = req.query.onlyEligible === 'true';
+    const includeNearby = req.query.includeNearby === 'true';
+    const includePool =
+      req.query.includePool !== undefined
+        ? req.query.includePool === 'true'
+        : Boolean(siteCfg.includePoolInChains);
     const minScore = Math.max(0, Math.min(100, parseInt(String(req.query.minScore || '0'), 10) || 0));
     const maxDepth = Math.max(2, Math.min(4, parseInt(String(req.query.maxDepth || '4'), 10) || 4));
     const scope = String(req.query.scope || (req.user ? 'mine' : 'all'));
 
-    let poolFilter: Record<string, any> = { isActive: true };
+    const cacheKey = `matches:${req.user?.userId || 'anon'}:${scope}:${typeFilter}:${onlyEligible}:${includeNearby}:${includePool}:${maxDepth}:${minScore}`;
+    const cached = cache.get<any>(cacheKey);
+    if (cached) return res.json(cached);
+
+    const userSelectFields =
+      'hrmsId name status isVerified recruitmentType medicalCategory appointedAgainstCategory educationalQualifications initialAppointment isPwBD spouseGround hasQuarters hasPendingVigilanceOrDAR';
+
+    const poolCandidates: CandidateEmployee[] = [];
+    let rawRequests: any[] = [];
     let rootUserId: string | undefined;
+    let groupMatchesCount = 0;
 
     if (scope === 'mine' && req.user) {
-      const myReq = await TransferRequest.findOne({ userId: req.user.userId, isActive: true }).lean();
-      if (myReq) {
-        poolFilter = {
-          isActive: true,
-          department: myReq.department,
-          gradePay: myReq.gradePay,
-        };
+      const myReq = await TransferRequest.findOne({ userId: req.user.userId, isActive: true })
+        .populate('userId', userSelectFields)
+        .maxTimeMS(5000)
+        .lean();
+
+      if (myReq && Array.isArray(myReq.wantedZones) && myReq.wantedZones.length > 0) {
         rootUserId = String(req.user.userId);
+        const dept = myReq.department;
+        const gp = myReq.gradePay;
+        const myZones = Array.from(new Set([myReq.zone, ...getAllZonesForDivision(myReq.division)]));
+        const wantedSet = new Set<string>(myReq.wantedZones);
+        for (const wd of myReq.wantedDivisions || []) {
+          for (const z of getAllZonesForDivision(wd)) wantedSet.add(z);
+        }
+
+        const myZonesSet = new Set<string>(myZones);
+        if (includeNearby) {
+          for (const wd of myReq.wantedDivisions || []) {
+            for (const nd of getNearbyDivisions(wd)) wantedSet.add(nd.zone);
+          }
+          for (const wz of myReq.wantedZones) {
+            for (const nz of NEARBY_ZONES_MAP[wz] || []) wantedSet.add(nz);
+          }
+          for (const nd of getNearbyDivisions(myReq.division, myReq.zone)) {
+            myZonesSet.add(nd.zone);
+          }
+        }
+
+        const wanted = Array.from(wantedSet);
+        const expandedMyZones = Array.from(myZonesSet);
+
+        const [directPool, outboundPool, inboundPool, bridgePool, gCount] = await Promise.all([
+          TransferRequest.find({
+            isActive: true,
+            userId: { $ne: req.user.userId },
+            department: dept,
+            gradePay: gp,
+            zone: { $in: wanted },
+            wantedZones: { $in: expandedMyZones },
+          })
+            .populate('userId', userSelectFields)
+            .sort({ updatedAt: -1 })
+            .limit(200)
+            .maxTimeMS(5000)
+            .lean(),
+          TransferRequest.find({
+            isActive: true,
+            userId: { $ne: req.user.userId },
+            department: dept,
+            gradePay: gp,
+            zone: { $in: wanted },
+          })
+            .populate('userId', userSelectFields)
+            .sort({ updatedAt: -1 })
+            .limit(300)
+            .maxTimeMS(5000)
+            .lean(),
+          TransferRequest.find({
+            isActive: true,
+            userId: { $ne: req.user.userId },
+            department: dept,
+            gradePay: gp,
+            wantedZones: { $in: expandedMyZones },
+          })
+            .populate('userId', userSelectFields)
+            .sort({ updatedAt: -1 })
+            .limit(300)
+            .maxTimeMS(5000)
+            .lean(),
+          TransferRequest.find({
+            isActive: true,
+            userId: { $ne: req.user.userId },
+            department: dept,
+            gradePay: gp,
+          })
+            .populate('userId', userSelectFields)
+            .sort({ updatedAt: -1 })
+            .limit(200)
+            .maxTimeMS(5000)
+            .lean(),
+          CommunityPost.countDocuments({
+            isActive: true,
+            department: dept,
+            gradePay: gp,
+            zone: { $in: wanted },
+            wantedZones: { $in: expandedMyZones },
+          }).maxTimeMS(5000),
+        ]);
+
+        groupMatchesCount = gCount || 0;
+
+        // Deduplicate by _id while always keeping myReq in pool
+        const seen = new Set<string>();
+        for (const r of [myReq, ...directPool, ...outboundPool, ...inboundPool, ...bridgePool]) {
+          const id = String(r._id);
+          if (!seen.has(id)) {
+            seen.add(id);
+            rawRequests.push(r);
+          }
+        }
+
+        // Include compatible directory pool posts directly inside 2-way/3-way/4-way chains
+        if (includePool) {
+          const rawPoolPosts = await CommunityPost.find({
+            isActive: true,
+            department: dept,
+            gradePay: gp,
+            $or: [{ zone: { $in: wanted } }, { wantedZones: { $in: expandedMyZones } }],
+          })
+            .sort({ confidence: -1, postedAt: -1 })
+            .limit(250)
+            .maxTimeMS(5000)
+            .lean();
+
+          for (const pp of rawPoolPosts) {
+            const mapped = mapPoolPostToCandidate(pp, Boolean(req.user), siteCfg.maskGuestContacts);
+            if (mapped) poolCandidates.push(mapped);
+          }
+        }
       }
     }
 
-    // Bounded fetch for safety & low memory footprint
-    const requests = await TransferRequest.find(poolFilter)
-      .populate('userId', 'hrmsId name status isVerified recruitmentType medicalCategory appointedAgainstCategory educationalQualifications initialAppointment isPwBD spouseGround hasQuarters hasPendingVigilanceOrDAR')
-      .sort({ updatedAt: -1 })
-      .limit(800)
-      .lean();
+    if (rawRequests.length === 0 && !rootUserId) {
+      rawRequests = await TransferRequest.find({ isActive: true })
+        .populate('userId', userSelectFields)
+        .sort({ updatedAt: -1 })
+        .limit(800)
+        .maxTimeMS(5000)
+        .lean();
+    }
 
-    const employees = requests
-      .map(mapRequestToCandidate)
-      .filter((c): c is CandidateEmployee => c !== null && c.wantedZones.length > 0);
+    const employees = [
+      ...rawRequests
+        .map(mapRequestToCandidate)
+        .filter((c): c is CandidateEmployee => c !== null && c.wantedZones.length > 0),
+      ...poolCandidates,
+    ];
 
     let matches = findMatchCycles(employees, {
       maxDepth,
       maxResults: 50,
       rootUserId,
       onlyEligible,
+      includeNearby,
       minScore,
       timeBudgetMs: 300,
     });
@@ -93,14 +272,18 @@ export const getMatches = async (req: AuthRequest, res: Response, next: any) => 
       matches = matches.filter((m) => m.type === typeFilter);
     }
 
-    return res.json({
+    const payload = {
       matches,
       total: matches.length,
+      groupMatchesCount,
+      includePool,
       scope: rootUserId ? 'mine' : 'all',
-    });
+    };
+    cache.set(cacheKey, payload, 60_000);
+    return res.json(payload);
   } catch (err: any) {
     if (handleDbFallbackError(err)) {
-      return res.json({ matches: [], total: 0, source: 'offline' });
+      return res.json({ matches: [], total: 0, groupMatchesCount: 0, source: 'offline' });
     }
     next(err);
   }
@@ -113,7 +296,10 @@ export const searchTransfers = async (req: Request, res: Response, next: any) =>
     }
 
     const zone = typeof req.query.zone === 'string' ? req.query.zone.trim() : '';
+    const division = typeof req.query.division === 'string' ? req.query.division.trim() : '';
     const wantedZone = typeof req.query.wantedZone === 'string' ? req.query.wantedZone.trim() : '';
+    const wantedDivision = typeof req.query.wantedDivision === 'string' ? req.query.wantedDivision.trim() : '';
+    const includeNearby = req.query.includeNearby === 'true';
     const department = typeof req.query.department === 'string' ? req.query.department.trim() : '';
     const gradePay = typeof req.query.gradePay === 'string' ? req.query.gradePay.trim() : '';
     const category = typeof req.query.category === 'string' ? req.query.category.trim() : '';
@@ -122,15 +308,52 @@ export const searchTransfers = async (req: Request, res: Response, next: any) =>
     const limit = Math.max(1, Math.min(50, parseInt(String(req.query.limit || '20'), 10) || 20));
 
     const query: Record<string, any> = { isActive: true };
-    if (zone) query.zone = zone;
-    if (wantedZone) query.wantedZones = wantedZone;
+    const andClauses: any[] = [];
+
+    if (zone && !includeNearby) query.zone = zone;
+    if (division) {
+      if (includeNearby) {
+        const nearby = getNearbyDivisions(division, zone || undefined).map((d) => d.division);
+        const divRegexes = [division, ...nearby].map((d) => new RegExp(escapeRegex(d), 'i'));
+        query.division = { $in: divRegexes };
+      } else {
+        query.division = new RegExp(escapeRegex(division), 'i');
+      }
+    } else if (zone && includeNearby) {
+      query.zone = { $in: [zone, ...(NEARBY_ZONES_MAP[zone] || [])] };
+    }
+
+    if (wantedZone && !wantedDivision) {
+      query.wantedZones = includeNearby ? { $in: [wantedZone, ...(NEARBY_ZONES_MAP[wantedZone] || [])] } : wantedZone;
+    }
+    if (wantedDivision) {
+      if (includeNearby) {
+        const nearbyWanted = getNearbyDivisions(wantedDivision, wantedZone || undefined).map((d) => d.division);
+        const wDivRegexes = [wantedDivision, ...nearbyWanted].map((d) => new RegExp(escapeRegex(d), 'i'));
+        andClauses.push({
+          $or: [
+            { wantedDivisions: { $in: wDivRegexes } },
+            ...(wantedZone ? [{ wantedZones: wantedZone }] : []),
+          ],
+        });
+      } else {
+        andClauses.push({
+          $or: [
+            { wantedDivisions: new RegExp(escapeRegex(wantedDivision), 'i') },
+            ...(wantedZone ? [{ wantedZones: wantedZone, wantedDivisions: { $size: 0 } }] : []),
+          ],
+        });
+      }
+    }
+
     if (department) query.department = normalizeDepartment(department);
     if (gradePay) query.gradePay = gradePay;
     if (category) query.category = category;
     if (station) {
       const safeRegex = new RegExp(escapeRegex(station), 'i');
-      query.$or = [{ station: safeRegex }, { division: safeRegex }, { post: safeRegex }];
+      andClauses.push({ $or: [{ station: safeRegex }, { division: safeRegex }, { post: safeRegex }] });
     }
+    if (andClauses.length > 0) query.$and = andClauses;
 
     const skip = (page - 1) * limit;
     const [items, total] = await Promise.all([
@@ -142,8 +365,9 @@ export const searchTransfers = async (req: Request, res: Response, next: any) =>
         .sort({ updatedAt: -1 })
         .skip(skip)
         .limit(limit)
+        .maxTimeMS(5000)
         .lean(),
-      TransferRequest.countDocuments(query),
+      TransferRequest.countDocuments(query).maxTimeMS(5000),
     ]);
 
     return res.json({

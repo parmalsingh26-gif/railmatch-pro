@@ -1,5 +1,6 @@
-import express, { Response } from 'express';
+import express, { Request, Response } from 'express';
 import mongoose from 'mongoose';
+import jwt from 'jsonwebtoken';
 import { Connection } from '../models/Connection';
 import { Message } from '../models/Message';
 import { User } from '../models/User';
@@ -8,19 +9,104 @@ import { Notification } from '../models/Notification';
 import { authenticateJWT, type AuthRequest } from '../middlewares/auth';
 import { connectionCreateSchema, connectionRespondSchema, sendMessageSchema } from '../utils/validations';
 import { maskPhoneNumber } from '../middlewares/security';
+import { realtimeHub } from '../services/realtimeHub';
+import { ENV } from '../config/env';
 
 const router = express.Router();
 
 function isParticipant(conn: any, userId: string): boolean {
-  return String(conn.requesterId?._id || conn.requesterId) === userId ||
-    String(conn.recipientId?._id || conn.recipientId) === userId;
+  return (
+    String(conn.requesterId?._id || conn.requesterId) === userId ||
+    String(conn.recipientId?._id || conn.recipientId) === userId
+  );
 }
 
 function redactPhoneInText(text: string, allowPhones: boolean): string {
   if (allowPhones) return text;
-  // Mask 10-digit Indian phone numbers in chat until both parties share contact
   return text.replace(/(?<!\d)[6-9]\d{9}(?!\d)/g, '[Number hidden — share contact]');
 }
+
+// =========================================================================
+// REAL-TIME SSE STREAM & WEBRTC SIGNALING (registered BEFORE /:id routes!)
+// =========================================================================
+
+// POST /api/connections/stream-token — Issues a short-lived 5-min SSE ticket so main JWT never enters URL
+router.post('/stream-token', authenticateJWT, (req: AuthRequest, res: Response) => {
+  const ticket = jwt.sign(
+    { userId: req.user!.userId, hrmsId: req.user!.hrmsId, scope: 'sse' },
+    ENV.JWT_SECRET,
+    { expiresIn: '5m', algorithm: 'HS256' }
+  );
+  return res.json({ ticket, expiresIn: 300 });
+});
+
+// GET /api/connections/events?ticket=... — Authenticated Server-Sent Events stream for WebRTC signaling & live chat
+router.get('/events', (req: Request, res: Response) => {
+  const ticket = typeof req.query.ticket === 'string' ? req.query.ticket.trim() : '';
+  if (!ticket) {
+    return res.status(401).json({ message: 'Stream ticket required.' });
+  }
+  let decoded: any;
+  try {
+    decoded = jwt.verify(ticket, ENV.JWT_SECRET, { algorithms: ['HS256'] });
+    if (decoded?.scope !== 'sse' || !decoded?.userId) {
+      return res.status(403).json({ message: 'Invalid stream ticket.' });
+    }
+  } catch {
+    return res.status(401).json({ message: 'Stream ticket expired.' });
+  }
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  const cleanup = realtimeHub.registerClient(String(decoded.userId), res);
+  res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, userId: decoded.userId })}\n\n`);
+
+  req.on('close', () => {
+    cleanup();
+  });
+});
+
+// POST /api/connections/:id/signal — Relay WebRTC SDP/ICE/typing strictly between accepted participants
+const ALLOWED_SIGNAL_TYPES = new Set(['offer', 'answer', 'ice', 'typing', 'peer_ready']);
+
+router.post('/:id/signal', authenticateJWT, async (req: AuthRequest, res: Response, next: any) => {
+  try {
+    const myId = req.user!.userId;
+    const { type, data } = req.body || {};
+    if (typeof type !== 'string' || !ALLOWED_SIGNAL_TYPES.has(type)) {
+      return res.status(400).json({ message: 'Invalid signal type.' });
+    }
+    const serialized = JSON.stringify(data ?? {});
+    if (serialized.length > 32_768) {
+      return res.status(413).json({ message: 'Signal payload too large.' });
+    }
+
+    const conn = await Connection.findById(req.params.id).select('requesterId recipientId status').lean();
+    if (!conn) return res.status(404).json({ message: 'Connection not found.' });
+    if (!isParticipant(conn, myId)) {
+      return res.status(403).json({ message: 'Forbidden: Not a participant in this connection.' });
+    }
+    if (conn.status !== 'accepted') {
+      return res.status(400).json({ message: 'Live signaling requires an accepted connection.' });
+    }
+
+    const otherUserId = String(conn.requesterId) === myId ? String(conn.recipientId) : String(conn.requesterId);
+    const delivered = realtimeHub.sendToUser(otherUserId, 'webrtc_signal', {
+      connectionId: String(conn._id),
+      fromUserId: myId,
+      type,
+      data: data ?? null,
+    });
+
+    return res.json({ ok: true, delivered: delivered > 0 });
+  } catch (err: any) {
+    next(err);
+  }
+});
 
 // GET /api/connections - list all connections for current user
 router.get('/', authenticateJWT, async (req: AuthRequest, res: Response, next: any) => {
@@ -85,6 +171,7 @@ router.get('/', authenticateJWT, async (req: AuthRequest, res: Response, next: a
         iSharedContact: amRequester ? c.requesterSharedContact : c.recipientSharedContact,
         partnerSharedContact: amRequester ? c.recipientSharedContact : c.requesterSharedContact,
         contactUnlocked: bothSharedContact,
+        partnerOnline: realtimeHub.isUserOnline(String(partner._id)),
         partner: {
           _id: partner._id,
           hrmsId: partner.hrmsId,
@@ -146,7 +233,6 @@ router.post('/', authenticateJWT, async (req: AuthRequest, res: Response, next: 
           status: existing.status,
         });
       }
-      // Allow re-request if previously cancelled/declined
       existing.requesterId = new mongoose.Types.ObjectId(myId);
       existing.recipientId = target._id as mongoose.Types.ObjectId;
       existing.status = 'pending';
@@ -165,6 +251,11 @@ router.post('/', authenticateJWT, async (req: AuthRequest, res: Response, next: 
         message: `${req.user!.name || req.user!.hrmsId} wants to connect for a ${data.matchType} mutual transfer.`,
         relatedMatchId: data.matchId,
       }).catch(() => {});
+
+      realtimeHub.sendToUser(String(target._id), 'connection_update', {
+        connectionId: String(existing._id),
+        status: 'pending',
+      });
 
       return res.status(201).json({ connection: existing, message: 'Connection request sent.' });
     }
@@ -186,6 +277,11 @@ router.post('/', authenticateJWT, async (req: AuthRequest, res: Response, next: 
       message: `${req.user!.name || req.user!.hrmsId} sent a ${data.matchType} mutual transfer request.`,
       relatedMatchId: data.matchId,
     }).catch(() => {});
+
+    realtimeHub.sendToUser(String(target._id), 'connection_update', {
+      connectionId: String(connection._id),
+      status: 'pending',
+    });
 
     return res.status(201).json({ connection, message: 'Connection request sent.' });
   } catch (err: any) {
@@ -240,6 +336,13 @@ router.patch('/:id', authenticateJWT, async (req: AuthRequest, res: Response, ne
     }
 
     await conn.save();
+
+    realtimeHub.sendToUser(String(otherUserId), 'connection_update', {
+      connectionId: String(conn._id),
+      status: conn.status,
+      action,
+    });
+
     return res.json({ connection: conn });
   } catch (err: any) {
     next(err);
@@ -261,10 +364,17 @@ router.get('/:id/messages', authenticateJWT, async (req: AuthRequest, res: Respo
       .limit(200)
       .lean();
 
-    await Message.updateMany(
+    const readRes = await Message.updateMany(
       { connectionId: conn._id, senderId: { $ne: myId }, isRead: false },
       { $set: { isRead: true } }
     );
+
+    if ((readRes.modifiedCount || 0) > 0) {
+      const otherUserId = String(conn.requesterId) === myId ? String(conn.recipientId) : String(conn.requesterId);
+      realtimeHub.sendToUser(otherUserId, 'read_receipt', {
+        connectionId: String(conn._id),
+      });
+    }
 
     const unlocked = Boolean(conn.requesterSharedContact && conn.recipientSharedContact);
 
@@ -274,6 +384,7 @@ router.get('/:id/messages', authenticateJWT, async (req: AuthRequest, res: Respo
         from: String(m.senderId) === myId ? 'me' : 'them',
         text: redactPhoneInText(m.text, unlocked),
         createdAt: m.createdAt,
+        isRead: Boolean(m.isRead),
       })),
       contactUnlocked: unlocked,
     });
@@ -286,6 +397,7 @@ router.get('/:id/messages', authenticateJWT, async (req: AuthRequest, res: Respo
 router.post('/:id/messages', authenticateJWT, async (req: AuthRequest, res: Response, next: any) => {
   try {
     const { text } = sendMessageSchema.parse(req.body);
+    const clientMsgId = typeof req.body?.clientMsgId === 'string' ? req.body.clientMsgId.slice(0, 80) : undefined;
     const myId = req.user!.userId;
     const conn = await Connection.findById(req.params.id);
     if (!conn) return res.status(404).json({ message: 'Connection not found.' });
@@ -308,7 +420,20 @@ router.post('/:id/messages', authenticateJWT, async (req: AuthRequest, res: Resp
     conn.lastMessageAt = new Date();
     await conn.save();
 
-    const otherUserId = String(conn.requesterId) === myId ? conn.recipientId : conn.requesterId;
+    const otherUserId = String(conn.requesterId) === myId ? String(conn.recipientId) : String(conn.requesterId);
+
+    // Push instant message via SSE stream
+    realtimeHub.sendToUser(otherUserId, 'new_message', {
+      connectionId: String(conn._id),
+      message: {
+        _id: String(msg._id),
+        clientMsgId,
+        from: 'them',
+        text: msg.text,
+        createdAt: msg.createdAt,
+      },
+    });
+
     await Notification.create({
       userId: otherUserId,
       type: 'message',
@@ -319,6 +444,7 @@ router.post('/:id/messages', authenticateJWT, async (req: AuthRequest, res: Resp
     return res.status(201).json({
       message: {
         _id: msg._id,
+        clientMsgId,
         from: 'me',
         text: msg.text,
         createdAt: msg.createdAt,

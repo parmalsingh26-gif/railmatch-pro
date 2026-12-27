@@ -22,6 +22,7 @@ const passwordSchema = z
 export const loginSchema = z.object({
   hrmsId: hrmsIdSchema,
   password: z.string().min(1, 'Password is required').max(100),
+  adminPin: z.string().trim().max(64).optional(),
 });
 
 export const onboardSchema = z.object({
@@ -125,6 +126,34 @@ export const bulkImportItemSchema = z.object({
 
 export const bulkImportSchema = z.object({
   requests: z.array(bulkImportItemSchema).min(1).max(250),
+});
+
+export const communityPostItemSchema = z.object({
+  contentHash: z.string().trim().max(128).optional(),
+  dedupKey: z.string().trim().max(128).optional(),
+  source: z.enum(['whatsapp', 'telegram', 'facebook', 'manual']).optional().default('whatsapp'),
+  sourceGroup: z.string().trim().max(120).optional().default('Railway Mutual Group'),
+  senderName: z.string().trim().min(1).max(80).default('Group Member'),
+  contactMobile: z.string().trim().max(15).optional().or(z.literal('')),
+  hrmsId: z.string().trim().max(12).optional().or(z.literal('')),
+  zone: z.string().trim().min(1).max(60),
+  division: z.string().trim().max(60).optional().default('Unspecified'),
+  station: z.string().trim().max(60).optional().default('Unspecified'),
+  department: z.string().trim().min(1).max(60),
+  post: z.string().trim().max(80).optional().default('Unspecified'),
+  gradePay: z.string().trim().min(1).max(20),
+  category: z.enum(SOCIAL_CATEGORIES).optional().default('UR'),
+  wantedZones: z.array(z.string().trim().max(60)).max(18).optional().default([]),
+  wantedDivisions: z.array(z.string().trim().max(60)).max(20).optional().default([]),
+  wantedStations: z.array(z.string().trim().max(60)).max(20).optional().default([]),
+  rawMessage: z.string().trim().max(2000).optional().default('Imported mutual transfer post'),
+  confidence: z.number().min(0).max(100).optional().default(70),
+  postedAt: z.string().optional(),
+});
+
+export const communityImportSchema = z.object({
+  posts: z.array(communityPostItemSchema).min(1).max(1000),
+  refreshExisting: z.boolean().optional().default(false),
 });
 
 export const aiChatSchema = z.object({

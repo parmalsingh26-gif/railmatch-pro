@@ -47,6 +47,7 @@ App will run with graceful fallback responses until configured.
     serverSelectionTimeoutMS: 10000,
     connectTimeoutMS: 10000,
     socketTimeoutMS: 45000,
+    bufferTimeoutMS: 5000,
   };
 
   try {

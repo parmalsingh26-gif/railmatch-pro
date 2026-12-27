@@ -1,26 +1,41 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Search,
   Filter,
-  MapPin,
-  ShieldCheck,
   Sparkles,
-  CheckCircle2,
-  AlertTriangle,
-  ShieldAlert,
   ChevronLeft,
   ChevronRight,
+  RotateCcw,
 } from 'lucide-react';
 import EligibilityBreakdownModal from './EligibilityBreakdownModal';
+import { TransferCard } from './TransferCard';
 import { useUser } from '../context/UserContext';
 import { apiFetch } from '../lib/api';
-import { RAILWAY_ZONES, RAILWAY_DEPARTMENTS, PAY_LEVELS, SOCIAL_CATEGORIES, normalizeDepartment } from '../data/railwayMasterData';
+import {
+  RAILWAY_ZONES,
+  RAILWAY_DEPARTMENTS,
+  PAY_LEVELS,
+  SOCIAL_CATEGORIES,
+  getDivisionsForZone,
+  normalizeDepartment,
+} from '../data/railwayMasterData';
 import { RailwayRuleEngine, type MasterProfile } from '../railwayRuleEngine';
 
-export default function SearchFilter({ onNavigate }: { onNavigate?: (tab: string) => void }) {
+type SourceMode = 'all' | 'registered' | 'community';
+
+export default function SearchFilter({
+  onNavigate,
+  onRequireAuth,
+}: {
+  onNavigate?: (tab: string) => void;
+  onRequireAuth?: (mode: 'login' | 'register', reason?: string) => void;
+}) {
   const { user, transferRequest } = useUser();
-  const [results, setResults] = useState<any[]>([]);
-  const [total, setTotal] = useState(0);
+  const [sourceMode, setSourceMode] = useState<SourceMode>('all');
+  const [registeredItems, setRegisteredItems] = useState<any[]>([]);
+  const [communityItems, setCommunityItems] = useState<any[]>([]);
+  const [totalReg, setTotalReg] = useState(0);
+  const [totalComm, setTotalComm] = useState(0);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -28,43 +43,115 @@ export default function SearchFilter({ onNavigate }: { onNavigate?: (tab: string
   const [feedback, setFeedback] = useState('');
   const [filters, setFilters] = useState({
     zone: '',
+    division: '',
     wantedZone: '',
+    wantedDivision: '',
+    includeNearby: true,
     department: '',
     gradePay: '',
     category: '',
     station: '',
   });
 
-  const handleSearch = useCallback(async (pageNum: number = 1) => {
-    setLoading(true);
-    try {
-      const qs = new URLSearchParams();
-      if (filters.zone) qs.set('zone', filters.zone);
-      if (filters.wantedZone) qs.set('wantedZone', filters.wantedZone);
-      if (filters.department) qs.set('department', filters.department);
-      if (filters.gradePay) qs.set('gradePay', filters.gradePay);
-      if (filters.category) qs.set('category', filters.category);
-      if (filters.station.trim()) qs.set('station', filters.station.trim());
-      qs.set('page', String(pageNum));
-      qs.set('limit', '15');
+  const divisions = filters.zone ? getDivisionsForZone(filters.zone) : [];
+  const wantedDivisions = filters.wantedZone ? getDivisionsForZone(filters.wantedZone) : [];
+  const searchSeqRef = useRef(0);
 
-      const { ok, data } = await apiFetch(`/api/search?${qs.toString()}`);
-      if (ok && data) {
-        setResults(Array.isArray(data.items) ? data.items : []);
-        setTotal(Number(data.total) || 0);
-        setPage(Number(data.page) || pageNum);
-        setHasMore(Boolean(data.hasMore));
+  const handleSearch = useCallback(
+    async (pageNum: number = 1) => {
+      const reqId = ++searchSeqRef.current;
+      setLoading(true);
+      try {
+        const regQs = new URLSearchParams();
+        const commQs = new URLSearchParams();
+        for (const qs of [regQs, commQs]) {
+          if (filters.zone) qs.set('zone', filters.zone);
+          if (filters.division) qs.set('division', filters.division);
+          if (filters.wantedZone) qs.set('wantedZone', filters.wantedZone);
+          if (filters.wantedDivision) qs.set('wantedDivision', filters.wantedDivision);
+          if (filters.includeNearby) qs.set('includeNearby', 'true');
+          if (filters.department) qs.set('department', filters.department);
+          if (filters.gradePay) qs.set('gradePay', filters.gradePay);
+          if (filters.category) qs.set('category', filters.category);
+          qs.set('page', String(pageNum));
+          qs.set('limit', '15');
+        }
+        if (filters.station.trim()) {
+          regQs.set('station', filters.station.trim());
+          commQs.set('q', filters.station.trim());
+        }
+
+        const [regRes, commRes] = await Promise.all([
+          sourceMode === 'community' ? Promise.resolve(null) : apiFetch(`/api/search?${regQs.toString()}`),
+          sourceMode === 'registered' ? Promise.resolve(null) : apiFetch(`/api/community/posts?${commQs.toString()}`),
+        ]);
+
+        // Ignore stale out-of-order responses
+        if (reqId !== searchSeqRef.current) return;
+
+        const rItems = regRes?.ok && Array.isArray(regRes.data?.items) ? regRes.data.items : [];
+        const cItems = commRes?.ok && Array.isArray(commRes.data?.items) ? commRes.data.items : [];
+        setRegisteredItems(rItems);
+        setCommunityItems(cItems);
+        setTotalReg(regRes?.ok ? Number(regRes.data?.total) || 0 : 0);
+        setTotalComm(commRes?.ok ? Number(commRes.data?.total) || 0 : 0);
+        setPage(pageNum);
+        setHasMore(Boolean(regRes?.data?.hasMore || commRes?.data?.hasMore));
+      } finally {
+        if (reqId === searchSeqRef.current) setLoading(false);
       }
-    } finally {
-      setLoading(false);
-    }
-  }, [filters]);
+    },
+    [filters, sourceMode]
+  );
 
+  // Debounce text search; instant reload on dropdown/mode changes
   useEffect(() => {
-    handleSearch(1);
-  }, [filters.zone, filters.wantedZone, filters.department, filters.gradePay, filters.category]);
+    const t = setTimeout(() => handleSearch(1), filters.station ? 300 : 0);
+    return () => clearTimeout(t);
+  }, [
+    sourceMode,
+    filters.zone,
+    filters.division,
+    filters.wantedZone,
+    filters.wantedDivision,
+    filters.includeNearby,
+    filters.department,
+    filters.gradePay,
+    filters.category,
+    filters.station,
+    handleSearch,
+  ]);
 
-  const evaluateCandidate = (req: any) => {
+  const applyMatchMyRoute = () => {
+    if (!transferRequest) return;
+    setFilters({
+      zone: transferRequest.wantedZones?.[0] || '',
+      division: transferRequest.wantedDivisions?.[0] || '',
+      wantedZone: transferRequest.zone || '',
+      wantedDivision: transferRequest.division || '',
+      includeNearby: true,
+      department: transferRequest.department || '',
+      gradePay: transferRequest.gradePay || '',
+      category: '',
+      station: '',
+    });
+  };
+
+  const resetFilters = () => {
+    setFilters({
+      zone: '',
+      division: '',
+      wantedZone: '',
+      wantedDivision: '',
+      includeNearby: true,
+      department: '',
+      gradePay: '',
+      category: '',
+      station: '',
+    });
+  };
+
+  const evaluateCandidate = (req: any, isCommunity = false) => {
     if (!user || !transferRequest) return null;
     const uA: MasterProfile = {
       id: user._id,
@@ -92,16 +179,16 @@ export default function SearchFilter({ onNavigate }: { onNavigate?: (tab: string
       hasPendingVigilanceOrDAR: Boolean(user.hasPendingVigilanceOrDAR),
     };
 
-    const pUser = req.userId || {};
+    const pUser = isCommunity ? {} : req.userId || {};
     const uB: MasterProfile = {
       id: req._id,
-      hrmsId: pUser.hrmsId,
-      name: pUser.name,
+      hrmsId: isCommunity ? req.hrmsId : pUser.hrmsId,
+      name: isCommunity ? req.senderName : pUser.name,
       category: (req.category || 'UR') as any,
-      appointedAgainstCategory: pUser.appointedAgainstCategory || (req.category as any),
+      appointedAgainstCategory: isCommunity ? (req.category as any) : pUser.appointedAgainstCategory || (req.category as any),
       isPwBD: Boolean(pUser.isPwBD),
       spouseGround: Boolean(pUser.spouseGround),
-      medicalCategory: (pUser.medicalCategory || 'B1') as any,
+      medicalCategory: ((isCommunity ? user.medicalCategory : pUser.medicalCategory) || 'B1') as any,
       educationalQualifications: pUser.educationalQualifications || [],
       initialAppointment: {
         gradePay: pUser.initialAppointment?.gradePay || req.gradePay,
@@ -123,6 +210,10 @@ export default function SearchFilter({ onNavigate }: { onNavigate?: (tab: string
   };
 
   const handleConnect = async (req: any, reversionAccepted = false) => {
+    if (!user) {
+      onRequireAuth?.('register', 'Sign in or register free to connect with verified railway employees.');
+      return;
+    }
     const hrmsId = req.userId?.hrmsId;
     if (!hrmsId) return;
     const { ok, data } = await apiFetch('/api/connections', {
@@ -139,65 +230,179 @@ export default function SearchFilter({ onNavigate }: { onNavigate?: (tab: string
     setTimeout(() => setFeedback(''), 3500);
   };
 
+  const combinedCount =
+    sourceMode === 'registered' ? totalReg : sourceMode === 'community' ? totalComm : totalReg + totalComm;
+
   return (
     <div className="space-y-6 max-w-5xl mx-auto">
-      <div className="flex justify-between items-end">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
-          <h2 className="text-2xl font-black text-slate-800 dark:text-white">Search Transfer Partners</h2>
-          <p className="text-slate-600 dark:text-slate-400 text-sm mt-1">
-            Filter across all 18 zones, divisions, departments, pay levels & community rosters. ({total.toLocaleString()} found)
+          <h2 className="text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">Transfer Directory</h2>
+          <p className="text-slate-500 dark:text-slate-400 text-sm mt-1 tabular-nums">
+            {combinedCount.toLocaleString()} active mutual transfer listings across all 18 zones.
           </p>
+        </div>
+        <div className="flex gap-2">
+          <button
+            onClick={applyMatchMyRoute}
+            disabled={!transferRequest}
+            className="btn-shimmer px-3.5 py-2 bg-[#0F4C4C] hover:bg-[#0A3939] text-[#FAF6EF] rounded-xl text-xs font-semibold flex items-center gap-1.5 disabled:opacity-40 cursor-pointer"
+          >
+            <Sparkles size={13} /> Match My Route
+          </button>
+          <button
+            onClick={resetFilters}
+            className="glass-chip px-3 py-2 rounded-xl text-xs font-semibold text-[#3B3530] dark:text-slate-300 flex items-center gap-1 hover:bg-white/90 cursor-pointer"
+          >
+            <RotateCcw size={13} /> Reset
+          </button>
         </div>
       </div>
 
+      {/* Filter Tabs */}
+      <div className="flex flex-wrap gap-2">
+        {([
+          ['all', `All Listings (${totalReg + totalComm})`],
+          ['registered', `Verified Profiles (${totalReg})`],
+          ['community', `National Directory (${totalComm})`],
+        ] as const).map(([m, label]) => (
+          <button
+            key={m}
+            onClick={() => setSourceMode(m)}
+            className={`px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer tabular-nums ${
+              sourceMode === m
+                ? 'bg-[#0F4C4C] dark:bg-teal-600 text-[#FAF6EF] shadow-sm'
+                : 'glass-chip text-[#3B3530] dark:text-slate-300 hover:border-[#0F4C4C]/40'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
       {feedback && (
-        <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-sm font-semibold">
+        <div className="p-3 bg-[#E7F1EE] border border-[#0F4C4C]/20 text-[#0F4C4C] rounded-xl text-sm font-semibold">
           {feedback}
         </div>
       )}
 
-      <div className="bg-white dark:bg-slate-900 p-5 sm:p-6 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-800 space-y-4">
+      <div className="glass-layer-1 p-5 rounded-2xl space-y-4">
         <div className="flex gap-3">
           <div className="flex-1 relative">
-            <Search className="absolute left-3.5 top-3 text-slate-400" size={18} />
+            <Search className="absolute left-3.5 top-3 text-[#6E655E]" size={18} />
             <input
               type="text"
               value={filters.station}
               onChange={(e) => setFilters((f) => ({ ...f, station: e.target.value }))}
               onKeyDown={(e) => e.key === 'Enter' && handleSearch(1)}
-              placeholder="Station code, division, or post (e.g. NDLS, Jaipur, SM)..."
-              className="w-full pl-10 pr-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-sm"
+              placeholder="Station code, division, post, or name (e.g. NDLS, Jaipur, ALP)..."
+              className="w-full pl-10 pr-4 py-2.5 bg-white/80 dark:bg-black/30 border border-[#D8CBB8] dark:border-white/15 rounded-xl focus:ring-2 focus:ring-[#0F4C4C]/30 focus:border-[#0F4C4C] outline-none text-sm"
             />
           </div>
           <button
             onClick={() => handleSearch(1)}
-            className="bg-slate-900 dark:bg-blue-600 text-white px-5 py-2.5 rounded-xl font-bold flex items-center gap-2 hover:opacity-90 text-sm"
+            className="btn-shimmer bg-[#0F4C4C] hover:bg-[#0A3939] dark:bg-teal-600 text-[#FAF6EF] px-5 py-2.5 rounded-xl font-semibold flex items-center gap-2 text-sm cursor-pointer"
           >
             <Filter size={16} /> Search
           </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-          <select value={filters.zone} onChange={(e) => setFilters((f) => ({ ...f, zone: e.target.value }))} className="border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 bg-white dark:bg-slate-800 text-xs font-medium outline-none">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+          <select
+            value={filters.zone}
+            onChange={(e) => setFilters((f) => ({ ...f, zone: e.target.value, division: '' }))}
+            className="border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 bg-white dark:bg-slate-800 text-xs font-medium outline-none"
+          >
             <option value="">Any Current Zone</option>
-            {RAILWAY_ZONES.map((z) => <option key={z.code} value={z.name}>{z.name} ({z.code})</option>)}
+            {RAILWAY_ZONES.map((z) => (
+              <option key={z.code} value={z.name}>
+                {z.name} ({z.code})
+              </option>
+            ))}
           </select>
-          <select value={filters.wantedZone} onChange={(e) => setFilters((f) => ({ ...f, wantedZone: e.target.value }))} className="border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 bg-white dark:bg-slate-800 text-xs font-medium outline-none">
+          <select
+            value={filters.division}
+            disabled={!filters.zone}
+            onChange={(e) => setFilters((f) => ({ ...f, division: e.target.value }))}
+            className="border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 bg-white dark:bg-slate-800 text-xs font-medium outline-none disabled:opacity-50"
+          >
+            <option value="">{filters.zone ? 'All Current Divisions' : 'Current Division (Select Zone)'}</option>
+            {divisions.map((d) => (
+              <option key={d} value={d}>
+                {d}
+              </option>
+            ))}
+          </select>
+          <select
+            value={filters.wantedZone}
+            onChange={(e) => setFilters((f) => ({ ...f, wantedZone: e.target.value, wantedDivision: '' }))}
+            className="border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 bg-white dark:bg-slate-800 text-xs font-medium outline-none"
+          >
             <option value="">Any Wanted Zone</option>
-            {RAILWAY_ZONES.map((z) => <option key={z.code} value={z.name}>{z.name} ({z.code})</option>)}
+            {RAILWAY_ZONES.map((z) => (
+              <option key={z.code} value={z.name}>
+                {z.name} ({z.code})
+              </option>
+            ))}
           </select>
-          <select value={filters.department} onChange={(e) => setFilters((f) => ({ ...f, department: e.target.value }))} className="border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 bg-white dark:bg-slate-800 text-xs font-medium outline-none">
+          <select
+            value={filters.wantedDivision}
+            disabled={!filters.wantedZone}
+            onChange={(e) => setFilters((f) => ({ ...f, wantedDivision: e.target.value }))}
+            className="border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 bg-white dark:bg-slate-800 text-xs font-medium outline-none disabled:opacity-50"
+          >
+            <option value="">{filters.wantedZone ? 'All Wanted Divisions' : 'Wanted Division (Select Zone)'}</option>
+            {wantedDivisions.map((d) => (
+              <option key={d} value={d}>
+                {d}
+              </option>
+            ))}
+          </select>
+          <select
+            value={filters.department}
+            onChange={(e) => setFilters((f) => ({ ...f, department: e.target.value }))}
+            className="border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 bg-white dark:bg-slate-800 text-xs font-medium outline-none"
+          >
             <option value="">All Departments</option>
-            {RAILWAY_DEPARTMENTS.map((d) => <option key={d} value={d}>{d}</option>)}
+            {RAILWAY_DEPARTMENTS.map((d) => (
+              <option key={d} value={d}>
+                {d}
+              </option>
+            ))}
           </select>
-          <select value={filters.gradePay} onChange={(e) => setFilters((f) => ({ ...f, gradePay: e.target.value }))} className="border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 bg-white dark:bg-slate-800 text-xs font-medium outline-none">
+          <select
+            value={filters.gradePay}
+            onChange={(e) => setFilters((f) => ({ ...f, gradePay: e.target.value }))}
+            className="border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 bg-white dark:bg-slate-800 text-xs font-medium outline-none"
+          >
             <option value="">All Pay Levels</option>
-            {PAY_LEVELS.map((p) => <option key={p.gradePay} value={p.gradePay}>{p.label}</option>)}
+            {PAY_LEVELS.map((p) => (
+              <option key={p.gradePay} value={p.gradePay}>
+                {p.label}
+              </option>
+            ))}
           </select>
-          <select value={filters.category} onChange={(e) => setFilters((f) => ({ ...f, category: e.target.value }))} className="border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 bg-white dark:bg-slate-800 text-xs font-medium outline-none">
+          <select
+            value={filters.category}
+            onChange={(e) => setFilters((f) => ({ ...f, category: e.target.value }))}
+            className="border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 bg-white dark:bg-slate-800 text-xs font-medium outline-none"
+          >
             <option value="">All Categories</option>
-            {SOCIAL_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+            {SOCIAL_CATEGORIES.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
           </select>
+          <label className="flex items-center justify-center gap-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white/80 dark:bg-slate-800 px-3 py-2 text-xs font-semibold text-[#0A2E2E] dark:text-teal-300 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={filters.includeNearby}
+              onChange={(e) => setFilters((f) => ({ ...f, includeNearby: e.target.checked }))}
+              className="accent-[#0D6B5E]"
+            />
+            Include Nearby Divisions
+          </label>
         </div>
       </div>
 
@@ -207,88 +412,93 @@ export default function SearchFilter({ onNavigate }: { onNavigate?: (tab: string
             <div className="w-8 h-8 border-4 border-blue-500 border-t-transparent rounded-full animate-spin mx-auto mb-3" />
             Searching directory...
           </div>
-        ) : results.length > 0 ? (
-          results.map((req: any) => {
-            const ev = evaluateCandidate(req);
-            const isSelf = req.userId?.hrmsId === user?.hrmsId;
-            return (
-              <div
-                key={req._id}
-                className="bg-white dark:bg-slate-900 p-5 sm:p-6 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs hover:shadow-md transition-all flex flex-col lg:flex-row lg:items-center justify-between gap-5"
-              >
-                <div className="flex items-center gap-4 min-w-0">
-                  <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-100 to-indigo-100 text-blue-700 flex items-center justify-center font-black shrink-0">
-                    {(req.userId?.name || 'U').substring(0, 2).toUpperCase()}
-                  </div>
-                  <div className="min-w-0">
-                    <div className="font-bold text-slate-800 dark:text-white flex items-center gap-1.5">
-                      <span className="truncate">{req.userId?.name || 'Employee'}</span>
-                      {req.userId?.isVerified && <ShieldCheck size={16} className="text-emerald-500 shrink-0" />}
-                    </div>
-                    <div className="text-xs text-slate-500 dark:text-slate-400 font-medium truncate">
-                      {req.userId?.hrmsId} • {req.department} • {req.post} • GP ₹{req.gradePay} • {req.category}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex-1 bg-slate-50 dark:bg-slate-800/60 rounded-xl p-3.5 border border-slate-200/70 dark:border-slate-700 grid sm:grid-cols-2 gap-3 text-xs">
-                  <div>
-                    <div className="text-[10px] text-slate-400 uppercase font-black flex items-center gap-1 mb-0.5">
-                      <MapPin size={11} /> Current Posting
-                    </div>
-                    <div className="font-bold text-slate-800 dark:text-white">{req.zone}</div>
-                    <div className="text-slate-500">{req.division} Div • {req.station}</div>
-                  </div>
-                  <div>
-                    <div className="text-[10px] text-blue-500 uppercase font-black flex items-center gap-1 mb-0.5">
-                      <Sparkles size={11} /> Wanted Zones
-                    </div>
-                    <div className="font-bold text-blue-700 dark:text-blue-400 truncate">
-                      {(req.wantedZones || []).join(', ') || 'Any'}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex flex-col sm:flex-row lg:flex-col gap-2 shrink-0 items-stretch lg:items-end">
-                  {ev && (
-                    <div
-                      className={`px-3 py-1 rounded-full text-xs font-bold flex items-center justify-center gap-1.5 ${
-                        !ev.isEligible
-                          ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                          : ev.requiresReversion
-                            ? 'bg-amber-50 text-amber-700 border border-amber-200'
-                            : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                      }`}
-                    >
-                      {!ev.isEligible ? <ShieldAlert size={13} /> : ev.requiresReversion ? <AlertTriangle size={13} /> : <CheckCircle2 size={13} />}
-                      {ev.compatibilityScore}% {ev.isEligible ? (ev.requiresReversion ? 'Reversion' : 'Compatible') : 'Blocked'}
-                    </div>
-                  )}
-                  <div className="flex gap-2">
-                    <button
-                      onClick={() => setSelectedMatch({ req, evaluation: ev })}
-                      className="px-3.5 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-xl font-bold text-xs hover:bg-slate-50"
-                    >
-                      View Rules
-                    </button>
-                    {!isSelf && (
-                      <button
-                        onClick={() => handleConnect(req, Boolean(ev?.requiresReversion))}
-                        className="px-4 py-2 bg-slate-900 dark:bg-blue-600 text-white rounded-xl font-bold text-xs hover:opacity-90"
-                      >
-                        Connect
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-            );
-          })
-        ) : (
+        ) : registeredItems.length === 0 && communityItems.length === 0 ? (
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl py-16 text-center text-slate-400">
             <Search size={42} className="mx-auto mb-3 opacity-40" />
             <p className="font-bold text-slate-600 dark:text-slate-300">No matching candidates found</p>
-            <p className="text-xs mt-1">Adjust your filters to broaden the search.</p>
+            <p className="text-xs mt-1">Adjust your filters or try our natural-language Smart Search for nearby divisions.</p>
+            {onNavigate && (
+              <button
+                onClick={() => onNavigate('explore')}
+                className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 text-white rounded-xl text-xs font-bold hover:bg-blue-700 cursor-pointer"
+              >
+                <Sparkles size={14} /> Try Smart Search
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {registeredItems.map((req: any, idx: number) => {
+              const ev = evaluateCandidate(req, false);
+              const isSelf = req.userId?.hrmsId === user?.hrmsId;
+              return (
+                <TransferCard
+                  key={`reg-${req._id}`}
+                  index={idx}
+                  item={{
+                    id: `reg-${req._id}`,
+                    listingType: 'hrms',
+                    badgeLabel: req.userId?.isVerified ? 'Verified' : 'Active',
+                    name: req.userId?.name || 'Railway Employee',
+                    hrmsId: req.userId?.hrmsId,
+                    zone: req.zone,
+                    division: req.division,
+                    station: req.station,
+                    department: req.department,
+                    post: req.post,
+                    gradePay: String(req.gradePay),
+                    category: req.category,
+                    wantedZones: req.wantedZones || [],
+                    wantedDivisions: req.wantedDivisions || [],
+                    isVerified: Boolean(req.userId?.isVerified),
+                    updatedAt: req.updatedAt,
+                  }}
+                  isLoggedIn={Boolean(user)}
+                  compatibilityScore={ev?.compatibilityScore}
+                  compatibilityEligible={ev?.isEligible}
+                  requiresReversion={ev?.requiresReversion}
+                  onViewRules={() => setSelectedMatch({ req, evaluation: ev })}
+                  onUnlock={() => onRequireAuth?.('register', 'Sign in or register free to connect with verified railway employees.')}
+                  onConnect={!isSelf ? () => handleConnect(req, Boolean(ev?.requiresReversion)) : undefined}
+                />
+              );
+            })}
+
+            {communityItems.map((post: any, idx: number) => {
+              const ev = evaluateCandidate(post, true);
+              return (
+                <TransferCard
+                  key={`comm-${post._id}`}
+                  index={registeredItems.length + idx}
+                  item={{
+                    id: `comm-${post._id}`,
+                    listingType: 'pool',
+                    badgeLabel: 'Active',
+                    name: post.senderName || 'Railway Employee',
+                    zone: post.zone,
+                    division: post.division,
+                    station: post.station,
+                    department: post.department,
+                    post: post.post,
+                    gradePay: String(post.gradePay),
+                    category: post.category,
+                    wantedZones: post.wantedZones || [],
+                    wantedDivisions: post.wantedDivisions || [],
+                    contactMobile: post.contactMobile,
+                    phoneLocked: post.phoneLocked,
+                    isVerified: false,
+                    updatedAt: post.postedAt || post.createdAt,
+                  }}
+                  isLoggedIn={Boolean(user)}
+                  compatibilityScore={ev?.compatibilityScore}
+                  compatibilityEligible={ev?.isEligible}
+                  requiresReversion={ev?.requiresReversion}
+                  onUnlock={() =>
+                    onRequireAuth?.('register', 'Sign in or register free to view contact details for transfer listings.')
+                  }
+                />
+              );
+            })}
           </div>
         )}
       </div>

@@ -21,21 +21,21 @@ export default function AISuggestions({ onNavigate }: { onNavigate?: (tab: strin
 
   return (
     <div className="max-w-6xl mx-auto space-y-6">
-      <div className="bg-gradient-to-r from-violet-900 to-indigo-900 p-6 sm:p-8 rounded-3xl text-white shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="rail-dot-grid p-6 sm:p-8 rounded-3xl text-white shadow-xl border border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-black flex items-center gap-2.5">
-            <Sparkles className="text-violet-300" /> Live Insights & Recommendations
+          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight flex items-center gap-2.5">
+            <Sparkles className="text-amber-400" /> Transfer Insights
           </h1>
-          <p className="text-indigo-200 text-sm mt-1 max-w-xl">
-            Computed directly from active transfer requests in your department, pay level, and selected zones.
+          <p className="text-slate-300 text-sm mt-1 max-w-xl">
+            Personalized route demand and recommendations based on your department, pay level, and preferred zones.
           </p>
         </div>
         <button
           onClick={load}
           disabled={loading}
-          className="px-5 py-2.5 bg-white text-indigo-900 rounded-xl font-bold text-sm flex items-center gap-2 self-start"
+          className="px-5 py-2.5 bg-white text-[#0A1628] rounded-xl font-bold text-sm flex items-center gap-2 self-start cursor-pointer"
         >
-          <RefreshCw size={15} className={loading ? 'animate-spin' : ''} /> Refresh Insights
+          <RefreshCw size={15} className={loading ? 'animate-spin' : ''} /> Refresh
         </button>
       </div>
 
@@ -77,7 +77,7 @@ export default function AISuggestions({ onNavigate }: { onNavigate?: (tab: strin
                 onClick={() => onNavigate('matchmaker')}
                 className="mt-2 inline-flex items-center gap-2 px-5 py-2.5 bg-slate-900 dark:bg-blue-600 text-white rounded-xl font-bold text-sm"
               >
-                Open AI Matchmaker <ArrowRight size={15} />
+                Open Mutual Matches <ArrowRight size={15} />
               </button>
             )}
           </div>

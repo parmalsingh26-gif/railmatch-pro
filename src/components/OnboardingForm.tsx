@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useUser } from '../context/UserContext';
 import {
   ShieldCheck,
@@ -9,6 +9,8 @@ import {
   AlertCircle,
   ArrowRight,
   ArrowLeft,
+  KeyRound,
+  X,
 } from 'lucide-react';
 import {
   RAILWAY_ZONES,
@@ -23,9 +25,19 @@ import {
 } from '../data/railwayMasterData';
 import { apiFetch } from '../lib/api';
 
-export default function OnboardingForm({ onComplete }: { onComplete: () => void }) {
+export default function OnboardingForm({
+  onComplete,
+  initialMode = 'register',
+  onClose,
+  promptReason,
+}: {
+  onComplete: () => void;
+  initialMode?: 'login' | 'register';
+  onClose?: () => void;
+  promptReason?: string;
+}) {
   const { setUser, setTransferRequest } = useUser();
-  const [mode, setMode] = useState<'login' | 'register'>('register');
+  const [mode, setMode] = useState<'login' | 'register'>(initialMode);
   const [step, setStep] = useState(1);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -33,6 +45,12 @@ export default function OnboardingForm({ onComplete }: { onComplete: () => void 
   // Login state
   const [loginHrms, setLoginHrms] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
+  const [requireAdminPin, setRequireAdminPin] = useState(false);
+  const [adminPin, setAdminPin] = useState('');
+
+  useEffect(() => {
+    setMode(initialMode);
+  }, [initialMode]);
 
   // Register state
   const [formData, setFormData] = useState({
@@ -117,18 +135,32 @@ export default function OnboardingForm({ onComplete }: { onComplete: () => void 
     setError('');
     setLoading(true);
     try {
+      const payload: Record<string, string> = {
+        hrmsId: loginHrms.trim().toUpperCase(),
+        password: loginPassword,
+      };
+      if (requireAdminPin && adminPin.trim()) {
+        payload.adminPin = adminPin.trim();
+      }
       const { ok, data } = await apiFetch('/api/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ hrmsId: loginHrms.trim().toUpperCase(), password: loginPassword }),
+        body: JSON.stringify(payload),
       });
       if (!ok) {
         setError(data?.message || 'Sign in failed. Please check your credentials.');
+        return;
+      }
+      if (data?.requireAdminPin) {
+        setRequireAdminPin(true);
+        setError('');
         return;
       }
       localStorage.setItem('hrmsId', data.user.hrmsId);
       localStorage.setItem('token', data.token);
       setUser(data.user);
       setTransferRequest(data.transferRequest || null);
+      setRequireAdminPin(false);
+      setAdminPin('');
       onComplete();
     } catch {
       setError('Network error. Please try again.');
@@ -228,9 +260,19 @@ export default function OnboardingForm({ onComplete }: { onComplete: () => void 
   };
 
   return (
-    <div className="w-full max-w-3xl mx-auto bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden my-6">
+    <div className="w-full max-w-3xl mx-auto bg-[#FFFDF9] rounded-3xl shadow-2xl border border-[#DFD2C0] overflow-hidden my-6">
       {/* Hero Top Bar */}
-      <div className="bg-gradient-to-r from-slate-900 via-blue-950 to-indigo-950 p-6 sm:p-8 text-white">
+      <div className="forest-panel p-6 sm:p-8 text-[#FAF6EF] relative">
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            className="absolute top-5 right-5 w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition-colors cursor-pointer"
+            aria-label="Close authentication modal"
+          >
+            <X size={18} />
+          </button>
+        )}
         <div className="flex items-center gap-3 mb-3">
           <div className="w-11 h-11 rounded-2xl bg-blue-500/20 border border-blue-400/30 flex items-center justify-center">
             <TrainFront className="text-blue-300" size={24} />
@@ -240,18 +282,23 @@ export default function OnboardingForm({ onComplete }: { onComplete: () => void 
             <p className="text-xs text-blue-200/80 font-medium">All 18 Indian Railways Zones • IREM Vol-I Para 226 Verified</p>
           </div>
         </div>
+        {promptReason && (
+          <div className="mt-3 p-3 rounded-xl bg-sky-500/20 border border-sky-300/30 text-xs text-sky-100 font-medium">
+            {promptReason}
+          </div>
+        )}
         <div className="flex gap-2 mt-5 bg-white/10 p-1 rounded-xl w-fit">
           <button
             type="button"
-            onClick={() => { setMode('register'); setError(''); }}
-            className={`px-5 py-2 rounded-lg text-sm font-bold transition-all ${mode === 'register' ? 'bg-white text-slate-900 shadow' : 'text-blue-100 hover:text-white'}`}
+            onClick={() => { setMode('register'); setError(''); setRequireAdminPin(false); }}
+            className={`px-5 py-2 rounded-lg text-sm font-bold transition-all cursor-pointer ${mode === 'register' ? 'bg-white text-slate-900 shadow' : 'text-blue-100 hover:text-white'}`}
           >
             New Registration
           </button>
           <button
             type="button"
-            onClick={() => { setMode('login'); setError(''); }}
-            className={`px-5 py-2 rounded-lg text-sm font-bold transition-all ${mode === 'login' ? 'bg-white text-slate-900 shadow' : 'text-blue-100 hover:text-white'}`}
+            onClick={() => { setMode('login'); setError(''); setRequireAdminPin(false); }}
+            className={`px-5 py-2 rounded-lg text-sm font-bold transition-all cursor-pointer ${mode === 'login' ? 'bg-white text-slate-900 shadow' : 'text-blue-100 hover:text-white'}`}
           >
             Sign In
           </button>
@@ -291,20 +338,43 @@ export default function OnboardingForm({ onComplete }: { onComplete: () => void 
                   type="password"
                   value={loginPassword}
                   onChange={(e) => setLoginPassword(e.target.value)}
+                  disabled={requireAdminPin}
                   placeholder="Enter your password"
-                  className="w-full pl-11 pr-4 py-2.5 border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none"
+                  className="w-full pl-11 pr-4 py-2.5 border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none disabled:bg-slate-100"
                 />
               </div>
             </div>
+            {requireAdminPin && (
+              <div className="p-4 rounded-2xl bg-indigo-50 border border-indigo-200 space-y-2.5">
+                <div className="flex items-center gap-2 text-xs font-black text-indigo-800 uppercase tracking-wider">
+                  <ShieldCheck size={16} className="text-indigo-600" /> Admin 2-Factor Verification
+                </div>
+                <p className="text-xs text-indigo-700">
+                  Enter your <strong>Admin Security PIN</strong> to complete sign-in.
+                </p>
+                <div className="relative">
+                  <KeyRound className="absolute left-3.5 top-3 text-indigo-400" size={18} />
+                  <input
+                    required
+                    autoFocus
+                    type="password"
+                    value={adminPin}
+                    onChange={(e) => setAdminPin(e.target.value)}
+                    placeholder="Enter Admin Security PIN"
+                    className="w-full pl-11 pr-4 py-2.5 bg-white border border-indigo-300 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none font-bold tracking-widest"
+                  />
+                </div>
+              </div>
+            )}
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold shadow-lg transition-colors disabled:opacity-60"
+              className="btn-shimmer w-full py-3 bg-[#0F4C4C] hover:bg-[#0A3939] text-[#FAF6EF] rounded-xl font-bold shadow-lg transition-colors disabled:opacity-60 cursor-pointer"
             >
-              {loading ? 'Signing in...' : 'Sign In Securely'}
+              {loading ? 'Verifying...' : requireAdminPin ? 'Verify Admin PIN & Sign In' : 'Sign In Securely'}
             </button>
             <div className="flex items-center justify-center gap-2 text-xs text-slate-500 pt-2">
-              <ShieldCheck size={14} className="text-emerald-500" /> Password protected with bcrypt & JWT authentication
+              <ShieldCheck size={14} className="text-emerald-500" /> Encrypted sign-in &amp; employee privacy protection
             </div>
           </form>
         ) : (
@@ -522,7 +592,7 @@ export default function OnboardingForm({ onComplete }: { onComplete: () => void 
               <button
                 type="submit"
                 disabled={loading}
-                className="px-7 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold shadow-lg transition-colors flex items-center gap-2 disabled:opacity-60"
+                className="btn-shimmer px-7 py-2.5 bg-[#0F4C4C] hover:bg-[#0A3939] text-[#FAF6EF] rounded-xl font-bold shadow-lg transition-colors flex items-center gap-2 disabled:opacity-60 cursor-pointer"
               >
                 {loading ? 'Creating account...' : step === 3 ? 'Complete Registration' : <>Next <ArrowRight size={16} /></>}
               </button>

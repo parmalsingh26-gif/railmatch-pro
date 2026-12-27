@@ -5,7 +5,6 @@ import { apiFetch, escapeHtml, openPrintableDocument } from '../lib/api';
 export default function CoverLetterGenerator() {
   const [loading, setLoading] = useState(false);
   const [letter, setLetter] = useState('');
-  const [provider, setProvider] = useState('');
   const [copied, setCopied] = useState(false);
   const [language, setLanguage] = useState<'en' | 'hi'>('en');
   const [partnerName, setPartnerName] = useState('');
@@ -28,7 +27,6 @@ export default function CoverLetterGenerator() {
       });
       if (ok && data?.letter) {
         setLetter(data.letter);
-        setProvider(data.provider || '');
       } else {
         setLetter(data?.message || 'Could not generate application letter.');
       }
@@ -56,7 +54,7 @@ export default function CoverLetterGenerator() {
           </div>
           <div>
             <h3 className="text-lg font-bold text-slate-800 dark:text-white">Mutual Transfer Application Generator</h3>
-            <p className="text-slate-500 text-xs">Formal Para 226 letter in English or Hindi (works even without API key)</p>
+            <p className="text-slate-500 text-xs">Official Para 226 draft in English or Hindi — visit <strong>Forms &amp; Proformas</strong> tab for all 7 printable A4 PDF proformas</p>
           </div>
         </div>
         <div className="flex gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl self-start">
@@ -83,7 +81,7 @@ export default function CoverLetterGenerator() {
       {letter && (
         <div className="mt-5 space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-bold text-slate-400 uppercase">{provider ? `Source: ${provider}` : ''}</span>
+            <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Official Para 226 Draft</span>
             <div className="flex gap-2">
               <button onClick={copyLetter} className="flex items-center gap-1.5 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-lg">
                 <Copy size={13} /> {copied ? 'Copied!' : 'Copy'}

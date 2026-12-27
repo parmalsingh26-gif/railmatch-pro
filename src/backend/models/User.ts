@@ -24,6 +24,8 @@ export interface IUser extends Document {
   hasPendingVigilanceOrDAR: boolean;
   previousMutualTransferDate?: Date | null;
   isVerified: boolean;
+  failedLoginAttempts: number;
+  lockUntil?: Date | null;
   lastLoginAt?: Date;
   createdAt: Date;
   updatedAt: Date;
@@ -69,6 +71,8 @@ const userSchema = new Schema<IUser>(
     hasPendingVigilanceOrDAR: { type: Boolean, default: false },
     previousMutualTransferDate: { type: Date, default: null },
     isVerified: { type: Boolean, default: false },
+    failedLoginAttempts: { type: Number, default: 0 },
+    lockUntil: { type: Date, default: null },
     lastLoginAt: { type: Date },
   },
   {

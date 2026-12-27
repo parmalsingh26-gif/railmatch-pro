@@ -10,21 +10,27 @@ import {
   TrendingUp,
   Search,
   Settings,
+  MessageCircle,
+  Copy,
+  Send,
+  Share2,
 } from 'lucide-react';
 import { useUser } from '../context/UserContext';
-import { apiFetch, escapeHtml, openPrintableDocument } from '../lib/api';
+import { apiFetch, buildWhatsAppTransferMessage, escapeHtml, openPrintableDocument } from '../lib/api';
 import { getPayLevelLabel } from '../data/railwayMasterData';
 
 export default function Dashboard({ onNavigate }: { onNavigate: (tab: string) => void }) {
   const { user, transferRequest } = useUser();
   const [stats, setStats] = useState({
     activeRequests: 0,
+    communityPosts: 0,
     verifiedUsers: 0,
     connectionsAccepted: 0,
     zonesCovered: 18,
     source: 'loading',
   });
   const [insights, setInsights] = useState<any>(null);
+  const [copiedShare, setCopiedShare] = useState(false);
 
   useEffect(() => {
     apiFetch('/api/stats').then(({ ok, data }) => {
@@ -34,6 +40,15 @@ export default function Dashboard({ onNavigate }: { onNavigate: (tab: string) =>
       if (ok && data) setInsights(data);
     });
   }, []);
+
+  const shareText = buildWhatsAppTransferMessage(user, transferRequest);
+  const whatsappShareUrl = `https://wa.me/?text=${encodeURIComponent(shareText)}`;
+
+  const handleCopyShare = () => {
+    navigator.clipboard.writeText(shareText);
+    setCopiedShare(true);
+    setTimeout(() => setCopiedShare(false), 2000);
+  };
 
   const handlePrintNOC = () => {
     if (!user) return;
@@ -60,47 +75,77 @@ export default function Dashboard({ onNavigate }: { onNavigate: (tab: string) =>
   return (
     <div className="space-y-6">
       {/* Welcome Banner */}
-      <div className="bg-gradient-to-r from-blue-600 via-indigo-600 to-indigo-700 rounded-2xl p-6 sm:p-8 text-white shadow-lg relative overflow-hidden">
+      <div className="rail-dot-grid rounded-3xl p-6 sm:p-8 text-white shadow-xl border border-slate-800/80 relative overflow-hidden">
         <div className="relative z-10">
-          <h2 className="text-2xl sm:text-3xl font-black mb-2">
-            Namaste, {(user?.name || 'Employee').split(' ')[0]}
+          <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-amber-300 mb-2">
+            Employee Workspace
+          </div>
+          <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight mb-2">
+            Welcome back, {(user?.name || 'Employee').split(' ')[0]}
           </h2>
-          <p className="text-blue-100 max-w-xl text-sm sm:text-base">
+          <p className="text-slate-300 max-w-xl text-sm sm:text-base">
             {user?.isVerified
-              ? 'Your HRMS profile is verified. Explore direct (2-way) and chain (3-way / 4-way) mutual transfer matches validated under IREM Vol-I Para 226.'
-              : 'Your transfer request is live. Keep qualifications, medical class & wanted zones updated for accurate IREM rule matching.'}
+              ? 'Your profile is verified. Explore direct (2-way) and chain (3-way / 4-way) mutual transfer matches validated under IREM Vol-I Para 226.'
+              : 'Your transfer request is live across the national directory. Browse exact and adjacent divisions anytime.'}
           </p>
           <div className="flex flex-wrap gap-3 mt-6">
             <button
               onClick={() => onNavigate('matchmaker')}
-              className="bg-white text-blue-700 px-5 py-2.5 rounded-xl font-bold shadow-sm hover:bg-blue-50 transition-colors flex items-center gap-2 text-sm"
+              className="bg-[#FAF6EF] text-[#0F4C4C] px-5 py-2.5 rounded-xl font-bold shadow-sm hover:bg-white transition-colors flex items-center gap-2 text-sm cursor-pointer"
             >
-              View AI Matches <ArrowRight size={16} />
+              View Matches <ArrowRight size={16} />
+            </button>
+            <button
+              onClick={() => onNavigate('explore')}
+              className="bg-[#C05A2B] text-white px-5 py-2.5 rounded-xl font-semibold hover:bg-[#A64B22] transition-colors flex items-center gap-2 text-sm shadow-sm cursor-pointer"
+            >
+              <Sparkles size={15} /> Explore Directory
             </button>
             <button
               onClick={() => onNavigate('search')}
-              className="bg-blue-500/30 border border-white/30 text-white px-5 py-2.5 rounded-xl font-bold hover:bg-blue-500/40 transition-colors flex items-center gap-2 text-sm"
+              className="bg-white/10 border border-white/20 text-white px-5 py-2.5 rounded-xl font-semibold hover:bg-white/15 transition-colors flex items-center gap-2 text-sm cursor-pointer"
             >
-              <Search size={16} /> Search Partners
+              <Search size={15} /> Advanced Filters
             </button>
           </div>
-        </div>
-        <div className="absolute right-0 top-0 opacity-10 pointer-events-none hidden sm:block">
-          <Users size={220} className="-mt-8 -mr-8" />
         </div>
       </div>
 
       {/* Live Stats Grid */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
-        <StatCard icon={Users} title="Active Requests" value={stats.activeRequests.toLocaleString()} color="text-blue-600" bg="bg-blue-100" />
-        <StatCard icon={ShieldCheck} title="Verified Employees" value={stats.verifiedUsers.toLocaleString()} color="text-emerald-600" bg="bg-emerald-100" />
-        <StatCard icon={Activity} title="Connected Pairs" value={stats.connectionsAccepted.toLocaleString()} color="text-purple-600" bg="bg-purple-100" />
-        <StatCard icon={Map} title="Zones Covered" value={String(stats.zonesCovered || 18)} color="text-amber-600" bg="bg-amber-100" />
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
+        <StatCard
+          icon={Users}
+          title="Registered Requests"
+          value={stats.activeRequests.toLocaleString()}
+          color="text-[#0A1628] dark:text-sky-300"
+          bg="bg-slate-100 dark:bg-slate-800"
+        />
+        <StatCard
+          icon={MessageCircle}
+          title="Active Directory"
+          value={(stats.communityPosts || 0).toLocaleString()}
+          color="text-blue-600 dark:text-blue-400"
+          bg="bg-blue-50 dark:bg-blue-950/60"
+        />
+        <StatCard
+          icon={Activity}
+          title="Connected Pairs"
+          value={stats.connectionsAccepted.toLocaleString()}
+          color="text-emerald-600 dark:text-emerald-400"
+          bg="bg-emerald-50 dark:bg-emerald-950/60"
+        />
+        <StatCard
+          icon={Map}
+          title="Zones Covered"
+          value={String(stats.zonesCovered || 18)}
+          color="text-amber-700 dark:text-amber-400"
+          bg="bg-amber-50 dark:bg-amber-950/60"
+        />
       </div>
 
       {stats.source === 'offline' && (
-        <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-sm text-amber-800 font-medium">
-          Database is currently disconnected. Live counts and matches will appear automatically once MongoDB (`MONGODB_URI`) is connected.
+        <div className="bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 text-xs text-slate-600 dark:text-slate-300 font-medium">
+          Directory metrics are syncing. Please check back in a few moments.
         </div>
       )}
 
@@ -110,10 +155,7 @@ export default function Dashboard({ onNavigate }: { onNavigate: (tab: string) =>
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
             <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800 flex justify-between items-center">
               <h3 className="font-bold text-slate-800 dark:text-white">Your Active Transfer Profile</h3>
-              <button
-                onClick={() => onNavigate('profile')}
-                className="text-xs font-bold text-blue-600 hover:underline"
-              >
+              <button onClick={() => onNavigate('profile')} className="text-xs font-bold text-blue-600 hover:underline">
                 Edit Profile
               </button>
             </div>
@@ -149,6 +191,40 @@ export default function Dashboard({ onNavigate }: { onNavigate: (tab: string) =>
             </div>
           </div>
 
+          {/* Shareable Transfer Summary Card */}
+          <div className="bg-white dark:bg-[#111722] rounded-2xl border border-slate-200 dark:border-slate-800 rail-card p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 bg-[#0A1628]/5 dark:bg-white/10 text-[#0A1628] dark:text-sky-300 rounded-xl flex items-center justify-center">
+                  <Share2 size={17} />
+                </div>
+                <div>
+                  <h3 className="font-bold text-slate-900 dark:text-white text-sm">Shareable Transfer Card</h3>
+                  <p className="text-xs text-slate-500">Ready-to-share summary of your current posting and desired zones</p>
+                </div>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  onClick={handleCopyShare}
+                  className="px-3.5 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-200 rounded-xl font-semibold text-xs flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Copy size={13} /> {copiedShare ? 'Copied' : 'Copy Text'}
+                </button>
+                <a
+                  href={whatsappShareUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3.5 py-2 bg-[#0A1628] hover:bg-[#162B4D] dark:bg-blue-600 text-white rounded-xl font-semibold text-xs flex items-center gap-1.5"
+                >
+                  <Send size={13} /> Share Link
+                </a>
+              </div>
+            </div>
+            <pre className="bg-slate-50 dark:bg-slate-800/70 p-3.5 rounded-xl text-[11px] font-mono text-slate-700 dark:text-slate-200 whitespace-pre-wrap border border-slate-200/70 dark:border-slate-700 max-h-40 overflow-y-auto">
+              {shareText}
+            </pre>
+          </div>
+
           {/* Live Insights Panel */}
           <div className="bg-gradient-to-r from-indigo-50 to-purple-50 dark:from-indigo-950/40 dark:to-purple-950/40 rounded-2xl border border-indigo-100 dark:border-indigo-900/50 shadow-sm p-6">
             <div className="flex items-center justify-between mb-4">
@@ -170,7 +246,7 @@ export default function Dashboard({ onNavigate }: { onNavigate: (tab: string) =>
                 </div>
                 <p className="text-slate-600 dark:text-slate-300 text-xs mt-1 leading-relaxed">
                   {insights?.recommendations?.[0] ||
-                    'Select multiple adjacent zones and verify your qualifications to maximize 2-way & 3-way chain matches.'}
+                    'Select multiple adjacent zones and import group chats to maximize 2-way & 3-way chain matches.'}
                 </p>
               </div>
             </div>
@@ -181,6 +257,7 @@ export default function Dashboard({ onNavigate }: { onNavigate: (tab: string) =>
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-6 h-fit">
           <h3 className="font-bold text-slate-800 dark:text-white mb-4">Quick Actions</h3>
           <div className="space-y-2.5">
+            <QuickAction icon={Sparkles} title="Smart Search & Nearby" desc="Find exact & nearby divisions" onClick={() => onNavigate('explore')} />
             <QuickAction icon={FileText} title="Print Mutual NOC Form" desc="Official Para 226 draft PDF" onClick={handlePrintNOC} />
             <QuickAction icon={Settings} title="Update Preferences" desc="Change wanted zones & cadre" onClick={() => onNavigate('profile')} />
             <QuickAction icon={ShieldCheck} title="What-If Rule Simulator" desc="Test IREM reversion & roster" onClick={() => onNavigate('rules')} />
@@ -194,13 +271,13 @@ export default function Dashboard({ onNavigate }: { onNavigate: (tab: string) =>
 
 function StatCard({ icon: Icon, title, value, color, bg }: any) {
   return (
-    <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs flex items-center gap-4">
+    <div className="glass-layer-2 p-5 rounded-2xl flex items-center gap-4">
       <div className={`${bg} ${color} w-11 h-11 rounded-xl flex items-center justify-center shrink-0`}>
         <Icon size={22} />
       </div>
       <div className="min-w-0">
-        <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 truncate">{title}</div>
-        <div className="text-xl sm:text-2xl font-black text-slate-800 dark:text-white">{value}</div>
+        <div className="text-xs font-semibold text-[#6E655E] dark:text-slate-400 truncate">{title}</div>
+        <div className="text-xl sm:text-2xl font-extrabold text-[#1F1D1B] dark:text-white tabular-nums">{value}</div>
       </div>
     </div>
   );

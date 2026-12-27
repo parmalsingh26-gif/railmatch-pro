@@ -1,11 +1,23 @@
 import express from 'express';
+import fs from 'fs';
 import path from 'path';
 import helmet from 'helmet';
 import cors from 'cors';
 import rateLimit from 'express-rate-limit';
 import { ENV } from './src/backend/config/env';
 import { connectDB, disconnectDB, isDbConnected } from './src/backend/config/db';
-import { sanitizeRequest, errorHandler } from './src/backend/middlewares/security';
+import { sanitizeRequest, errorHandler, requireDb } from './src/backend/middlewares/security';
+import { compressionMiddleware } from './src/backend/middlewares/compression';
+import { cache } from './src/backend/services/cacheService';
+import { ensureEnvAdminUser } from './src/backend/controllers/authController';
+import { getSiteConfig } from './src/backend/models/SiteConfig';
+import {
+  SEO_CORRIDORS,
+  SEO_DIVISIONS,
+  SEO_POSTS,
+  SEO_ZONES,
+  STATIC_SEO_PATHS,
+} from './src/data/seoData';
 
 // Routes
 import authRoutes from './src/backend/routes/authRoutes';
@@ -17,6 +29,7 @@ import savedMatchRoutes from './src/backend/routes/savedMatchRoutes';
 import analyticsRoutes from './src/backend/routes/analyticsRoutes';
 import aiRoutes from './src/backend/routes/aiRoutes';
 import adminRoutes from './src/backend/routes/adminRoutes';
+import communityRoutes from './src/backend/routes/communityRoutes';
 
 process.on('unhandledRejection', (reason) => {
   console.error('[UnhandledRejection]', reason);
@@ -31,6 +44,7 @@ async function startServer() {
   const PORT = ENV.PORT;
 
   await connectDB();
+  await ensureEnvAdminUser().catch(() => {});
 
   // Disable X-Powered-By & configure proxy trust
   app.disable('x-powered-by');
@@ -75,8 +89,25 @@ async function startServer() {
     })
   );
 
-  // Body parsing + NoSQL operator sanitization
-  app.use(express.json({ limit: '1mb' }));
+  // Response gzip compression (zero-dep node:zlib)
+  app.use(compressionMiddleware);
+
+  // Route-specific body limits for WhatsApp/Telegram export chunk uploads & dedup checks
+  const largeJsonParser = express.json({ limit: '25mb' });
+  const mediumJsonParser = express.json({ limit: '5mb' });
+  const defaultJsonParser = express.json({ limit: '1mb' });
+  app.use((req, res, next) => {
+    if (req.path === '/api/community/parse' && req.method === 'POST') {
+      return largeJsonParser(req, res, next);
+    }
+    if (
+      (req.path === '/api/community/import' || req.path === '/api/community/check-existing') &&
+      req.method === 'POST'
+    ) {
+      return mediumJsonParser(req, res, next);
+    }
+    return defaultJsonParser(req, res, next);
+  });
   app.use(express.urlencoded({ extended: false, limit: '256kb' }));
   app.use(sanitizeRequest);
 
@@ -110,30 +141,108 @@ async function startServer() {
 
   // Liveness & readiness probe
   app.get('/api/health', (_req, res) => {
+    const mem = process.memoryUsage();
     res.json({
       status: 'ok',
       dbConnected: isDbConnected(),
       uptimeSeconds: Math.floor(process.uptime()),
+      memoryMb: {
+        rss: Math.round(mem.rss / (1024 * 1024)),
+        heapUsed: Math.round(mem.heapUsed / (1024 * 1024)),
+      },
+      cache: cache.stats(),
       timestamp: new Date().toISOString(),
     });
   });
 
   app.use('/api/', apiLimiter);
 
+  // Public cached portal configuration (banner, quick chips, featured corridors, toggles)
+  app.get('/api/config/public', async (_req, res) => {
+    const cfg = await getSiteConfig();
+    res.json(cfg);
+  });
+
   // Mount API routes cleanly with non-overlapping prefixes
-  app.use('/api/auth', authLimiter, authRoutes);
-  app.use('/api/admin', adminRoutes);
-  app.use('/api/connections', connectionRoutes);
+  app.use('/api/auth', authLimiter, requireDb, authRoutes);
+  app.use('/api/admin', requireDb, adminRoutes);
+  app.use('/api/connections', requireDb, connectionRoutes);
   app.use('/api/notifications', notificationRoutes);
-  app.use('/api/saved-matches', savedMatchRoutes);
+  app.use('/api/saved-matches', requireDb, savedMatchRoutes);
+  app.use('/api/community', communityRoutes);
   app.use('/api/ai', aiLimiter, aiRoutes);
   app.use('/api', analyticsRoutes);
-  app.use('/api', userRoutes);
   app.use('/api', matchRoutes);
+  app.use('/api', userRoutes);
 
   // 404 handler for unknown API routes (prevent returning index.html for bad /api/* calls)
   app.use('/api/*', (_req, res) => {
     res.status(404).json({ message: 'API endpoint not found.' });
+  });
+
+  // Dynamic SEO: robots.txt & sitemap.xml (110+ canonical URLs for Google Search Console)
+  app.get('/robots.txt', (_req, res) => {
+    const base = ENV.APP_URL.replace(/\/$/, '');
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.send(
+      [
+        'User-agent: *',
+        'Allow: /',
+        'Allow: /transfers/',
+        'Disallow: /api/',
+        'Disallow: /admin',
+        `Sitemap: ${base}/sitemap.xml`,
+      ].join('\n')
+    );
+  });
+
+  app.get('/sitemap.xml', (_req, res) => {
+    const cachedXml = cache.get<string>('seo:sitemap');
+    if (cachedXml) {
+      res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+      return res.send(cachedXml);
+    }
+
+    const base = ENV.APP_URL.replace(/\/$/, '');
+    const today = new Date().toISOString().slice(0, 10);
+    const urls: Array<{ loc: string; priority: string; changefreq: string }> = [
+      ...STATIC_SEO_PATHS.map((p) => ({
+        loc: `${base}${p.path}`,
+        priority: p.priority,
+        changefreq: p.changefreq,
+      })),
+      ...SEO_ZONES.map((z) => ({
+        loc: `${base}/transfers/zone/${z.slug}`,
+        priority: '0.8',
+        changefreq: 'daily',
+      })),
+      ...SEO_DIVISIONS.map((d) => ({
+        loc: `${base}/transfers/division/${d.slug}`,
+        priority: '0.8',
+        changefreq: 'daily',
+      })),
+      ...SEO_POSTS.map((p) => ({
+        loc: `${base}/transfers/post/${p.slug}`,
+        priority: '0.8',
+        changefreq: 'daily',
+      })),
+      ...SEO_CORRIDORS.map((c) => ({
+        loc: `${base}/transfers/route/${c.slug}`,
+        priority: '0.85',
+        changefreq: 'daily',
+      })),
+    ];
+
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls
+      .map(
+        (u) =>
+          `  <url><loc>${u.loc}</loc><lastmod>${today}</lastmod><changefreq>${u.changefreq}</changefreq><priority>${u.priority}</priority></url>`
+      )
+      .join('\n')}\n</urlset>`;
+
+    cache.set('seo:sitemap', xml, 600_000);
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    return res.send(xml);
   });
 
   // Frontend serving
@@ -146,16 +255,29 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
+    const indexPath = path.join(distPath, 'index.html');
+    const rawHtml = fs.existsSync(indexPath) ? fs.readFileSync(indexPath, 'utf-8') : '';
     app.use(express.static(distPath, { maxAge: '7d', index: false }));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+    app.get('*', async (_req, res) => {
+      if (!rawHtml) return res.sendFile(indexPath);
+      const cfg = await getSiteConfig();
+      const verifyCode = (ENV.GOOGLE_SITE_VERIFICATION || cfg.googleSiteVerification || '').trim();
+      const safeCode = verifyCode.replace(/[^a-zA-Z0-9_-]/g, '');
+      const injected = safeCode
+        ? rawHtml.replace(
+            '</head>',
+            `  <meta name="google-site-verification" content="${safeCode}" />\n  </head>`
+          )
+        : rawHtml;
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.send(injected);
     });
   }
 
   // Centralized error handler (must be last)
   app.use(errorHandler);
 
-  const server = app.listen(PORT, () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`\n🚂 RailMatch Pro (${ENV.NODE_ENV}) running on http://localhost:${PORT}`);
   });
 
