@@ -435,7 +435,7 @@ export default function FormsProformaStudio() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `${selectedDoc}_${empA.hrmsId || 'railmatch'}.doc`;
+    link.download = `${selectedDoc}_${empA.hrmsId || 'irmutual'}.doc`;
     link.click();
     URL.revokeObjectURL(url);
     toast.success('Word (.doc) file downloaded!');

@@ -155,7 +155,7 @@ export default function ChatList() {
       };
 
       if (createOffer) {
-        const dc = pc.createDataChannel('railmatch-chat', { ordered: true });
+        const dc = pc.createDataChannel('irmutual-chat', { ordered: true });
         attachDataChannel(dc);
         pc.createOffer()
           .then((offer) => pc.setLocalDescription(offer).then(() => sendSignal(connId, 'offer', offer)))

@@ -278,7 +278,7 @@ export default function OnboardingForm({
             <TrainFront className="text-blue-300" size={24} />
           </div>
           <div>
-            <h1 className="text-2xl font-black tracking-tight">RailMatch Pro</h1>
+            <h1 className="text-2xl font-black tracking-tight">IRMutual</h1>
             <p className="text-xs text-blue-200/80 font-medium">All 18 Indian Railways Zones • IREM Vol-I Para 226 Verified</p>
           </div>
         </div>

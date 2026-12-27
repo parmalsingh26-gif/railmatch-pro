@@ -182,7 +182,7 @@ export default function CommunityBoard({ initialSubTab = 'feed' }: { initialSubT
   const buildWhatsAppLink = (post: any) => {
     const mobile = String(post.contactMobile || '').replace(/\D/g, '');
     if (mobile.length !== 10) return null;
-    const intro = `Namaste ${post.senderName || ''}, maine aapka mutual transfer post (${post.zone} → ${(post.wantedZones || []).join('/')}) RailMatch Pro par dekha. Mera posting ${transferRequest?.zone || ''} (${transferRequest?.division || ''}, ${transferRequest?.post || ''}, GP ${transferRequest?.gradePay || ''}) hai. Kya aap interested hain?`;
+    const intro = `Namaste ${post.senderName || ''}, maine aapka mutual transfer post (${post.zone} → ${(post.wantedZones || []).join('/')}) IRMutual (irmutual.in) par dekha. Mera posting ${transferRequest?.zone || ''} (${transferRequest?.division || ''}, ${transferRequest?.post || ''}, GP ${transferRequest?.gradePay || ''}) hai. Kya aap interested hain?`;
     return `https://wa.me/91${mobile}?text=${encodeURIComponent(intro)}`;
   };
 

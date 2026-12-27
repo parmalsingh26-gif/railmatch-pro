@@ -155,7 +155,7 @@ export const registerAndOnboard = async (req: Request, res: Response, next: any)
     await Notification.create({
       userId: user._id,
       type: 'system',
-      title: 'Welcome to RailMatch Pro!',
+      title: 'Welcome to IRMutual!',
       message: `Your transfer request (${data.zone} → ${data.wantedZones.join(', ')}) is live. Update your qualifications anytime for more accurate IREM matching.`,
     }).catch(() => {});
 

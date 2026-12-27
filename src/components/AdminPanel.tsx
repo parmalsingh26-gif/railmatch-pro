@@ -348,7 +348,7 @@ export default function AdminPanel() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `railmatch_export_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `irmutual_export_${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };

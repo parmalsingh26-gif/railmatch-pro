@@ -33,8 +33,8 @@ export interface ISiteConfig extends Document, SiteConfigData {
 }
 
 export const DEFAULT_SITE_CONFIG: SiteConfigData = {
-  siteName: 'RailMatch Pro',
-  siteTagline: 'Indian Railways Mutual Transfer Directory',
+  siteName: 'IRMutual',
+  siteTagline: 'irmutual.in • Indian Railways Mutual Transfer Directory',
   announcement: {
     enabled: false,
     text: '',
@@ -115,8 +115,14 @@ export async function getSiteConfig(): Promise<SiteConfigData> {
   try {
     const doc = await SiteConfig.findOne({ key: 'main' }).maxTimeMS(4000).lean();
     const merged: SiteConfigData = {
-      siteName: doc?.siteName || DEFAULT_SITE_CONFIG.siteName,
-      siteTagline: doc?.siteTagline || DEFAULT_SITE_CONFIG.siteTagline,
+      siteName:
+        !doc?.siteName || doc.siteName === 'RailMatch Pro'
+          ? DEFAULT_SITE_CONFIG.siteName
+          : doc.siteName,
+      siteTagline:
+        !doc?.siteTagline || doc.siteTagline === 'Indian Railways Mutual Transfer Directory'
+          ? DEFAULT_SITE_CONFIG.siteTagline
+          : doc.siteTagline,
       announcement: {
         enabled: Boolean(doc?.announcement?.enabled),
         text: doc?.announcement?.text || '',

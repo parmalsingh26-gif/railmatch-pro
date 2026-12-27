@@ -246,16 +246,21 @@ async function startServer() {
   });
 
   // Frontend serving
-  if (!ENV.IS_PRODUCTION) {
+  const distPath = path.join(process.cwd(), 'dist');
+  const indexPath = path.join(distPath, 'index.html');
+  const useStaticDist =
+    ENV.IS_PRODUCTION ||
+    Boolean(process.env.RENDER) ||
+    (fs.existsSync(indexPath) && (process.argv[1] || '').endsWith('server.cjs'));
+
+  if (!useStaticDist) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, allowedHosts: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.join(process.cwd(), 'dist');
-    const indexPath = path.join(distPath, 'index.html');
     const rawHtml = fs.existsSync(indexPath) ? fs.readFileSync(indexPath, 'utf-8') : '';
     app.use(express.static(distPath, { maxAge: '7d', index: false }));
     app.get('*', async (_req, res) => {
@@ -278,7 +283,7 @@ async function startServer() {
   app.use(errorHandler);
 
   const server = app.listen(PORT, '0.0.0.0', () => {
-    console.log(`\n🚂 RailMatch Pro (${ENV.NODE_ENV}) running on http://localhost:${PORT}`);
+    console.log(`\n🚂 IRMutual (${ENV.NODE_ENV}) running on http://localhost:${PORT}`);
   });
 
   // Graceful shutdown for zero-downtime restarts (Kubernetes / Cloud Run / PM2)

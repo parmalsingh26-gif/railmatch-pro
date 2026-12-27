@@ -48,5 +48,9 @@ export const ENV = {
     : adminHrmsIds,
   TELEGRAM_WEBHOOK_SECRET: (process.env.TELEGRAM_WEBHOOK_SECRET || '').trim(),
   GOOGLE_SITE_VERIFICATION: (process.env.GOOGLE_SITE_VERIFICATION || '').trim(),
-  APP_URL: (process.env.APP_URL || process.env.RENDER_EXTERNAL_URL || 'http://localhost:3000').trim(),
+  APP_URL: (
+    process.env.APP_URL ||
+    process.env.RENDER_EXTERNAL_URL ||
+    (isProduction || Boolean(process.env.RENDER) ? 'https://irmutual.in' : 'http://localhost:3000')
+  ).trim(),
 } as const;

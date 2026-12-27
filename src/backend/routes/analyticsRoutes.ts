@@ -412,7 +412,7 @@ router.get('/history', authenticateJWT, async (req: AuthRequest, res: Response, 
       events.push({
         id: `reg-${user._id}`,
         action: 'Account Created',
-        description: `Registered on RailMatch Pro with HRMS ID ${user.hrmsId}.`,
+        description: `Registered on IRMutual with HRMS ID ${user.hrmsId}.`,
         status: 'completed',
         date: user.createdAt,
       });

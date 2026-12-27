@@ -70,13 +70,13 @@ function resolveSeoPath(pathname: string): {
   const staticHit = STATIC_SEO_PATHS.find((s) => s.path === clean);
   if (staticHit) {
     const titleMap: Record<string, string> = {
-      explore: 'RailMatch Pro — Indian Railways Mutual Transfer Portal (All 18 Zones)',
-      search: 'Transfer Directory — Search Indian Railways Mutual Transfer Listings | RailMatch Pro',
-      matchmaker: '2-Way, 3-Way & 4-Way Mutual Transfer Matches | RailMatch Pro',
-      heatmap: 'Live Zone Demand Analytics — All 18 Indian Railways Zones | RailMatch Pro',
-      forms: 'Mutual Transfer Annexure-A Proforma PDF & Official Forms Studio | RailMatch Pro',
-      guide: 'IREM Vol-I Para 226 Mutual Transfer Rules & Circulars | RailMatch Pro',
-      rules: 'Mutual Transfer Eligibility Checker (IREM Para 226) | RailMatch Pro',
+      explore: 'IRMutual (irmutual.in) — Indian Railways Mutual Transfer Portal (All 18 Zones)',
+      search: 'Transfer Directory — Search Indian Railways Mutual Transfer Listings | IRMutual',
+      matchmaker: '2-Way, 3-Way & 4-Way Mutual Transfer Matches | IRMutual',
+      heatmap: 'Live Zone Demand Analytics — All 18 Indian Railways Zones | IRMutual',
+      forms: 'Mutual Transfer Annexure-A Proforma PDF & Official Forms Studio | IRMutual',
+      guide: 'IREM Vol-I Para 226 Mutual Transfer Rules & Circulars | IRMutual',
+      rules: 'Mutual Transfer Eligibility Checker (IREM Para 226) | IRMutual',
     };
     return { tab: staticHit.tab, title: titleMap[staticHit.tab] };
   }
@@ -88,7 +88,7 @@ function resolveSeoPath(pathname: string): {
       return {
         tab: 'explore',
         query: hit.name,
-        title: `${hit.name} (${hit.code}) Mutual Transfer — Listings & 3-Way Chains | RailMatch Pro`,
+        title: `${hit.name} (${hit.code}) Mutual Transfer — Listings & 3-Way Chains | IRMutual`,
         description: `Find active ${hit.name} (${hit.code}) mutual transfer partners, nearby divisions, 3-way chains & downloadable Annexure-A PDF proformas.`,
       };
     }
@@ -101,7 +101,7 @@ function resolveSeoPath(pathname: string): {
       return {
         tab: 'explore',
         query: hit.name,
-        title: `${hit.name} Division (${hit.zoneCode}) Mutual Transfer Partners | RailMatch Pro`,
+        title: `${hit.name} Division (${hit.zoneCode}) Mutual Transfer Partners | IRMutual`,
         description: `Search verified ${hit.name} Division mutual transfer requests, nearby divisions & 3-way transfer chains under IREM Para 226.`,
       };
     }
@@ -114,7 +114,7 @@ function resolveSeoPath(pathname: string): {
       return {
         tab: 'explore',
         query: hit.query,
-        title: `${hit.name} Mutual Transfer (GP ₹${hit.gp}) Across All 18 Zones | RailMatch Pro`,
+        title: `${hit.name} Mutual Transfer (GP ₹${hit.gp}) Across All 18 Zones | IRMutual`,
         description: `Connect with ${hit.name} mutual transfer partners (Grade Pay ₹${hit.gp}) across Indian Railways divisions.`,
       };
     }
@@ -127,7 +127,7 @@ function resolveSeoPath(pathname: string): {
       return {
         tab: 'explore',
         query: `${hit.from} to ${hit.to}`,
-        title: `${hit.label} — Direct & 3-Way Chain Routes | RailMatch Pro`,
+        title: `${hit.label} — Direct & 3-Way Chain Routes | IRMutual`,
         description: `Find direct mutual transfer swaps and 3-way closed chain routes for ${hit.from} to ${hit.to} across Indian Railways.`,
       };
     }
@@ -305,7 +305,7 @@ function AppContent() {
       <div className="flex h-screen items-center justify-center bg-[#FBF8F3] dark:bg-[#090B0B]">
         <div className="text-center space-y-3">
           <div className="w-10 h-10 border-2 border-[#0A2E2E]/20 border-t-[#0A2E2E] dark:border-t-teal-400 rounded-full animate-spin mx-auto" />
-          <div className="text-[#5C625F] text-sm font-medium">Loading RailMatch Pro…</div>
+          <div className="text-[#5C625F] text-sm font-medium">Loading IRMutual…</div>
         </div>
       </div>
     );
@@ -439,10 +439,10 @@ function AppContent() {
                 </motion.div>
                 <div className="hidden sm:block leading-tight">
                   <div className="font-extrabold text-[15px] tracking-tight text-[#0A2E2E] dark:text-[#F4F1EA]">
-                    RailMatch Pro
+                    {siteConfig?.siteName || 'IRMutual'}
                   </div>
                   <div className="text-[10px] font-medium text-[#5C625F] dark:text-[#98A29E]">
-                    Mutual Transfer Directory
+                    irmutual.in • Mutual Transfer Directory
                   </div>
                 </div>
               </button>
@@ -579,7 +579,7 @@ function AppContent() {
                     <div className="w-8 h-8 rounded-lg bg-[#FBF8F3] text-[#0A2E2E] flex items-center justify-center">
                       <ArrowLeftRight size={16} />
                     </div>
-                    RailMatch Pro
+                    {siteConfig?.siteName || 'IRMutual'}
                   </div>
                   <button
                     onClick={() => setMobileMenuOpen(false)}
@@ -741,7 +741,7 @@ function AppContent() {
         <footer className="relative z-10 hidden lg:block glass-island border-x-0 border-b-0 rounded-none mt-auto">
           <div className="max-w-[1400px] mx-auto px-8 py-4 flex items-center justify-between gap-4 text-xs text-[#5C625F] dark:text-[#98A29E]">
             <p>
-              RailMatch Pro — Independent Mutual Transfer Directory • Aligned with IREM Vol-I Para 226
+              IRMutual (irmutual.in) — Independent Indian Railways Mutual Transfer Directory • Aligned with IREM Vol-I Para 226
             </p>
             <span className="font-mono text-[11px] font-bold tracking-wider text-[#0A2E2E] dark:text-teal-300">
               18 ZONES • 70+ DIVISIONS

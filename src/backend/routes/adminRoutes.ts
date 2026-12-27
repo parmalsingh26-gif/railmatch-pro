@@ -316,7 +316,7 @@ router.get('/export/csv', async (req: AuthRequest, res: Response, next: any) => 
     }).catch(() => {});
 
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-    res.setHeader('Content-Disposition', 'attachment; filename="railmatch_export.csv"');
+    res.setHeader('Content-Disposition', 'attachment; filename="irmutual_export.csv"');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     return res.send(csv);
   } catch (err: any) {

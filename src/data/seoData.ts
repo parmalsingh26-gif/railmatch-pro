@@ -117,7 +117,7 @@ export const SEO_FAQS: Array<{ question: string; answer: string }> = [
   },
   {
     question: 'What is a 3-Way Mutual Transfer Chain in Indian Railways?',
-    answer: 'When no direct 1-to-1 swap is available (for example, Bhavnagar to Jaipur), a 3-way chain connects three employees in a closed loop: Employee A (Bhavnagar → Jaipur), Employee B (Jaipur → Kota), and Employee C (Kota → Bhavnagar). RailMatch Pro automatically discovers 2-way, 3-way, and 4-way chain matches and lets you print the joint 3-way proforma as PDF.',
+    answer: 'When no direct 1-to-1 swap is available (for example, Bhavnagar to Jaipur), a 3-way chain connects three employees in a closed loop: Employee A (Bhavnagar → Jaipur), Employee B (Jaipur → Kota), and Employee C (Kota → Bhavnagar). IRMutual automatically discovers 2-way, 3-way, and 4-way chain matches and lets you print the joint 3-way proforma as PDF.',
   },
   {
     question: 'Can SC/ST employees do mutual transfer with UR/OBC employees?',
@@ -129,10 +129,10 @@ export const SEO_FAQS: Array<{ question: string; answer: string }> = [
   },
   {
     question: 'Where can I download Indian Railways Mutual Transfer Annexure-A Proforma PDF?',
-    answer: 'Open the Forms & Proformas section on RailMatch Pro to generate and export 7 ready-to-print A4 PDF documents in English or Hindi, including Joint Annexure-A Proforma, IREM Para 226 Undertaking, Reversion Consent Letter, 3-Way Chain Declaration, NOC/Vigilance Request, Quarter Surrender Declaration, and Spouse/PwBD Priority Letter.',
+    answer: 'Open the Forms & Proformas section on IRMutual to generate and export 7 ready-to-print A4 PDF documents in English or Hindi, including Joint Annexure-A Proforma, IREM Para 226 Undertaking, Reversion Consent Letter, 3-Way Chain Declaration, NOC/Vigilance Request, Quarter Surrender Declaration, and Spouse/PwBD Priority Letter.',
   },
   {
-    question: 'Is RailMatch Pro free for railway employees?',
+    question: 'Is IRMutual free for railway employees?',
     answer: 'Yes. Searching across all 18 zones and 70+ divisions, viewing live zone demand analytics, checking IREM Para 226 eligibility, and printing official mutual transfer PDF proformas are completely free. Create a free HRMS profile to unlock contacts and real-time WebRTC chat.',
   },
 ];

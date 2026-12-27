@@ -32,7 +32,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
             </div>
             <h1 className="text-2xl font-black text-slate-800">Something went wrong</h1>
             <p className="text-sm text-slate-500">
-              RailMatch Pro caught an error safely so your data stays intact. Please reload to continue.
+              IRMutual caught an error safely so your data stays intact. Please reload to continue.
             </p>
             <div className="text-xs font-mono text-rose-600 bg-rose-50 border border-rose-100 rounded-xl p-3 break-words">
               {this.state.message}

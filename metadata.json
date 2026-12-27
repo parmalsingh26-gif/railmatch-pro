@@ -1,5 +1,5 @@
 {
-  "name": "RailMatch Pro",
+  "name": "IRMutual",
   "description": "Enterprise Mutual Transfer Matchmaking Platform for Indian Railways",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

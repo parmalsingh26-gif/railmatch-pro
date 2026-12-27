@@ -107,7 +107,7 @@ export function buildWhatsAppTransferMessage(
     wantedDivs ? `🏢 *Wanted Division(s):* ${wantedDivs}` : '',
     wantedStns ? `🚉 *Wanted Station(s):* ${wantedStns}` : '',
     `━━━━━━━━━━━━━━━━`,
-    `📩 *Interested? Reply directly on WhatsApp or search my HRMS ID on RailMatch Pro!*`,
+    `📩 *Interested? Reply directly on WhatsApp or search my HRMS ID on IRMutual (irmutual.in)!*`,
   ]
     .filter(Boolean)
     .join('\n');

@@ -132,7 +132,7 @@ export default function RailwayRuleGuide() {
         <h2 className="text-xl font-black mb-5">Official HRMS Mutual Transfer Workflow</h2>
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {[
-            { step: 1, title: 'Find & Verify Match', desc: 'Match via RailMatch Pro & verify IREM eligibility.' },
+            { step: 1, title: 'Find & Verify Match', desc: 'Match via IRMutual & verify IREM eligibility.' },
             { step: 2, title: 'Submit on HRMS', desc: 'Both employees submit mutual request + declarations.' },
             { step: 3, title: 'Division NOC', desc: 'DRM / Personnel Branch checks roster, vigilance & quarters.' },
             { step: 4, title: 'Transfer Order', desc: 'Accepting unit approves; relieving order issued.' },

@@ -110,7 +110,7 @@ export const CommandSearchModal: React.FC<CommandSearchModalProps> = ({
             data-lenis-prevent
           >
             <Command
-              label="Quick search RailMatch Pro"
+              label="Quick search IRMutual"
               className="flex flex-col"
               loop
             >
@@ -233,7 +233,7 @@ export const CommandSearchModal: React.FC<CommandSearchModalProps> = ({
                   <span>↑↓ Navigate</span>
                   <span>↵ Select</span>
                 </div>
-                <span className="font-mono text-[10px]">RailMatch Quick Command</span>
+                <span className="font-mono text-[10px]">IRMutual Quick Command</span>
               </div>
             </Command>
           </motion.div>
