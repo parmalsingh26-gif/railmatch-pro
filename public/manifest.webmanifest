@@ -1,0 +1,19 @@
+{
+  "name": "IRMutual — Indian Railways Mutual Transfer Portal",
+  "short_name": "IRMutual",
+  "description": "Find verified Indian Railways mutual transfer partners, 3-way chains, live zone analytics, and official Annexure-A PDF forms across all 18 zones.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#FBF8F3",
+  "theme_color": "#0A2E2E",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

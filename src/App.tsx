@@ -1,6 +1,6 @@
 import React, { useState, useEffect, Suspense, lazy } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Toaster } from 'sonner';
+import { Toaster, toast } from 'sonner';
 import {
   Home,
   Users,
@@ -27,23 +27,17 @@ import {
   Lock,
   Command as CommandIcon,
   FileCheck2,
+  PlusCircle,
+  Download,
 } from 'lucide-react';
 import ExploreHome from './components/ExploreHome';
-import Dashboard from './components/Dashboard';
-import Matchmaker from './components/Matchmaker';
-import SearchFilter from './components/SearchFilter';
-import OnboardingForm from './components/OnboardingForm';
-import ChatList from './components/ChatList';
-import UserProfile from './components/UserProfile';
-import AISuggestions from './components/AISuggestions';
 import NotificationsCenter from './components/NotificationsCenter';
-import SavedMatches from './components/SavedMatches';
-import TransferHistory from './components/TransferHistory';
 import AIChatbot from './components/AIChatbot';
 import { SmoothScrollProvider } from './components/ui/SmoothScrollProvider';
 import { CommandSearchModal } from './components/ui/CommandSearchModal';
 import { UserProvider, useUser } from './context/UserContext';
 import { apiFetch } from './lib/api';
+import { t } from './lib/i18n';
 import { cn } from './lib/cn';
 import {
   SEO_CORRIDORS,
@@ -53,6 +47,16 @@ import {
   STATIC_SEO_PATHS,
 } from './data/seoData';
 
+const Dashboard = lazy(() => import('./components/Dashboard'));
+const Matchmaker = lazy(() => import('./components/Matchmaker'));
+const SearchFilter = lazy(() => import('./components/SearchFilter'));
+const OnboardingForm = lazy(() => import('./components/OnboardingForm'));
+const ChatList = lazy(() => import('./components/ChatList'));
+const UserProfile = lazy(() => import('./components/UserProfile'));
+const AISuggestions = lazy(() => import('./components/AISuggestions'));
+const SavedMatches = lazy(() => import('./components/SavedMatches'));
+const TransferHistory = lazy(() => import('./components/TransferHistory'));
+const QuickPostModal = lazy(() => import('./components/QuickPostModal'));
 const AdvancedRuleChecker = lazy(() => import('./components/AdvancedRuleChecker'));
 const RailwayRuleGuide = lazy(() => import('./components/RailwayRuleGuide'));
 const ZoneDemandHeatmap = lazy(() => import('./components/ZoneDemandHeatmap'));
@@ -183,6 +187,8 @@ function AppContent() {
   const [activeTab, setActiveTab] = useState<string>('explore');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [cmdkOpen, setCmdkOpen] = useState(false);
+  const [quickPostOpen, setQuickPostOpen] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState<any>(null);
   const [pendingSearch, setPendingSearch] = useState<{ query: string; nonce: number } | null>(null);
   const [scrolled, setScrolled] = useState(false);
   const [siteConfig, setSiteConfig] = useState<any>(null);
@@ -209,6 +215,47 @@ function AppContent() {
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
+
+  useEffect(() => {
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e);
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    return () => window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+  }, []);
+
+  const handleInstallApp = async () => {
+    if (!installPrompt) return;
+    try {
+      await installPrompt.prompt();
+      const choice = await installPrompt.userChoice;
+      if (choice?.outcome === 'accepted') {
+        toast.success('IRMutual App installed on your home screen!');
+      }
+      setInstallPrompt(null);
+    } catch {
+      setInstallPrompt(null);
+    }
+  };
+
+  const handleSaveAlert = async (query: string) => {
+    const cleanQ = query.trim();
+    if (!cleanQ) return;
+    if (!user) {
+      openAuth('register', 'Sign in or register free to receive automatic Match Alerts when a partner joins!');
+      return;
+    }
+    const { ok, data } = await apiFetch('/api/alerts', {
+      method: 'POST',
+      body: JSON.stringify({ query: cleanQ }),
+    });
+    if (ok) {
+      toast.success(data?.message || t(lang, 'alertSaved'));
+    } else {
+      toast.error(data?.message || 'Could not create alert.');
+    }
+  };
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
@@ -476,8 +523,26 @@ function AppContent() {
               })}
             </nav>
 
-            {/* Top-Right Controls: Cmd+K, Language, Dark Mode & Auth */}
+            {/* Top-Right Controls: Post Transfer, Install PWA, Cmd+K, Language, Dark Mode & Auth */}
             <div className="flex items-center gap-2 shrink-0">
+              <button
+                onClick={() => setQuickPostOpen(true)}
+                className="hidden sm:flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-[#C85A26] hover:opacity-90 text-white text-xs font-bold shadow-sm transition-opacity cursor-pointer"
+              >
+                <PlusCircle size={13} />
+                <span>{t(lang, 'postTransfer')}</span>
+              </button>
+
+              {installPrompt && (
+                <button
+                  onClick={handleInstallApp}
+                  className="hidden md:flex items-center gap-1.5 h-9 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                >
+                  <Download size={13} />
+                  <span>{t(lang, 'installApp')}</span>
+                </button>
+              )}
+
               <button
                 onClick={() => setCmdkOpen(true)}
                 className="hidden md:flex items-center gap-2 h-9 px-3 rounded-xl glass-chip text-[#5C625F] dark:text-[#98A29E] hover:text-[#0A2E2E] dark:hover:text-white hover:border-[#0D6B5E]/35 transition-colors text-xs font-semibold cursor-pointer"
@@ -702,6 +767,8 @@ function AppContent() {
                       onNavigate={handleNavigate}
                       onRequireAuth={openAuth}
                       onOpenCommand={() => setCmdkOpen(true)}
+                      onOpenQuickPost={() => setQuickPostOpen(true)}
+                      onSaveAlert={handleSaveAlert}
                       onSeoLink={handleSeoLink}
                       externalQuery={pendingSearch}
                       quickSuggestions={siteConfig?.quickSuggestions}
@@ -709,19 +776,19 @@ function AppContent() {
                       lang={lang}
                     />
                   )}
-                  {activeTab === 'search' && (
-                    <SearchFilter onNavigate={handleNavigate} onRequireAuth={openAuth} />
-                  )}
-                  {activeTab === 'matchmaker' && (
-                    <Matchmaker onNavigate={handleNavigate} onRequireAuth={openAuth} />
-                  )}
-                  {activeTab === 'dashboard' && <Dashboard onNavigate={handleNavigate} />}
-                  {activeTab === 'profile' && <UserProfile />}
-                  {activeTab === 'saved' && <SavedMatches />}
-                  {activeTab === 'suggestions' && <AISuggestions onNavigate={handleNavigate} />}
-                  {activeTab === 'history' && <TransferHistory />}
-                  {activeTab === 'chats' && <ChatList />}
                   <Suspense fallback={<TabLoader />}>
+                    {activeTab === 'search' && (
+                      <SearchFilter onNavigate={handleNavigate} onRequireAuth={openAuth} />
+                    )}
+                    {activeTab === 'matchmaker' && (
+                      <Matchmaker onNavigate={handleNavigate} onRequireAuth={openAuth} />
+                    )}
+                    {activeTab === 'dashboard' && <Dashboard onNavigate={handleNavigate} />}
+                    {activeTab === 'profile' && <UserProfile />}
+                    {activeTab === 'saved' && <SavedMatches />}
+                    {activeTab === 'suggestions' && <AISuggestions onNavigate={handleNavigate} />}
+                    {activeTab === 'history' && <TransferHistory />}
+                    {activeTab === 'chats' && <ChatList />}
                     {activeTab === 'heatmap' && (
                       <ZoneDemandHeatmap onExploreQuery={(q) => handleCommandSearch(q)} />
                     )}
@@ -779,15 +846,17 @@ function AppContent() {
                 transition={{ type: 'spring', stiffness: 360, damping: 28 }}
                 className="w-full max-w-3xl my-4"
               >
-                <OnboardingForm
-                  initialMode={authModal.mode}
-                  promptReason={authModal.reason}
-                  onClose={() => setAuthModal((m) => ({ ...m, open: false }))}
-                  onComplete={() => {
-                    setAuthModal({ open: false, mode: 'login' });
-                    setActiveTab('dashboard');
-                  }}
-                />
+                <Suspense fallback={<TabLoader />}>
+                  <OnboardingForm
+                    initialMode={authModal.mode}
+                    promptReason={authModal.reason}
+                    onClose={() => setAuthModal((m) => ({ ...m, open: false }))}
+                    onComplete={() => {
+                      setAuthModal({ open: false, mode: 'login' });
+                      setActiveTab('dashboard');
+                    }}
+                  />
+                </Suspense>
               </motion.div>
             </motion.div>
           )}
@@ -816,7 +885,27 @@ function AppContent() {
           })}
         </nav>
 
-        <AIChatbot />
+        <Suspense fallback={null}>
+          {quickPostOpen && (
+            <QuickPostModal
+              open={quickPostOpen}
+              onClose={() => setQuickPostOpen(false)}
+              onRunSearch={handleCommandSearch}
+              onSaveAlert={handleSaveAlert}
+              onRequireAuth={openAuth}
+              lang={lang}
+            />
+          )}
+        </Suspense>
+
+        <AIChatbot
+          onNavigate={handleNavigate}
+          onRunSearch={handleCommandSearch}
+          onOpenQuickPost={() => setQuickPostOpen(true)}
+          onSaveAlert={handleSaveAlert}
+          onRequireAuth={openAuth}
+          lang={lang}
+        />
       </div>
     </SmoothScrollProvider>
   );

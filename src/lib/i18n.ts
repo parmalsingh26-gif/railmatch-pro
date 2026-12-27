@@ -1,0 +1,76 @@
+export type AppLang = 'en' | 'hi';
+
+export const I18N = {
+  en: {
+    postTransfer: 'Post Transfer',
+    installApp: 'Install App',
+    signIn: 'Sign In',
+    register: 'Register Free',
+    heroBadge: 'All 18 Zones • 70+ Divisions • Free Portal',
+    heroTitle1: 'Find your railway',
+    heroTitle2: 'mutual transfer partner.',
+    heroSub:
+      'Search verified listings, discover 2-way & 3-way closed chain routes, talk to our live voice assistant, and download official Annexure-A PDF proformas.',
+    smartSearchTab: 'Smart Search',
+    routeTab: 'From → To Route',
+    searchPlaceholder: 'Try "Jaipur ALP", "Kota to Jaipur", "Lucknow Trackman 1800"...',
+    searchBtn: 'Search',
+    setAlert: 'Set Match Alert',
+    alertSaved: 'Match alert activated!',
+    voiceTitle: 'IRMutual Live Sahayak',
+    voiceSubtitle: 'Real-time DB Search • Voice & Rules',
+    liveTalkOn: 'Live Talk ON',
+    liveTalkOff: 'Live Talk',
+    listening: 'Listening… speak your route or question',
+    voicePlaceholder: 'Type or tap mic: "Jaipur ALP dikhao"...',
+    quickPostTitle: 'Post Your Mutual Transfer in 10 Seconds',
+    quickPostSub: 'Paste your bio-data message or fill the quick form to unlock instant matches & 3-way chains.',
+    smartPasteTab: 'Smart Paste (10 sec)',
+    guidedFormTab: 'Guided Form',
+    submitPost: 'Publish & Find Matches',
+    autoFillBtn: 'Auto-Fill Details',
+    sharePoster: 'Share Poster',
+    downloadPoster: 'Download Poster PNG',
+    reportOutdated: 'Report',
+    footerText: 'IRMutual (irmutual.in) — Independent Indian Railways Mutual Transfer Directory • Aligned with IREM Vol-I Para 226',
+  },
+  hi: {
+    postTransfer: 'ट्रांसफर डालें',
+    installApp: 'ऐप इंस्टॉल',
+    signIn: 'लॉगिन',
+    register: 'फ्री रजिस्टर',
+    heroBadge: 'सभी 18 ज़ोन • 70+ मंडल • बिल्कुल फ्री',
+    heroTitle1: 'अपना रेलवे',
+    heroTitle2: 'म्यूचुअल ट्रांसफर साथी खोजें।',
+    heroSub:
+      'सभी ज़ोन में सक्रिय लिस्टिंग खोजें, 2-वे व 3-वे चेन रूट देखें, लाइव वॉइस सहायक से बोलकर पूछें और आधिकारिक Annexure-A PDF फॉर्म डाउनलोड करें।',
+    smartSearchTab: 'स्मार्ट खोज',
+    routeTab: 'कहाँ से → कहाँ तक',
+    searchPlaceholder: 'लिखें या बोलें: "जयपुर ALP", "कोटा से जयपुर", "लखनऊ ट्रैकमैन 1800"...',
+    searchBtn: 'खोजें',
+    setAlert: 'मैच अलर्ट लगाएं',
+    alertSaved: 'मैच अलर्ट चालू हो गया!',
+    voiceTitle: 'IRMutual लाइव सहायक',
+    voiceSubtitle: 'लाइव डेटाबेस खोज • आवाज़ व नियम सहायता',
+    liveTalkOn: 'लाइव बात चालू',
+    liveTalkOff: 'लाइव बात',
+    listening: 'सुन रहा हूँ… अपना रूट या सवाल बोलें',
+    voicePlaceholder: 'लिखें या माइक दबाएं: "जयपुर ALP दिखाओ"...',
+    quickPostTitle: '10 सेकंड में अपना म्यूचुअल ट्रांसफर डालें',
+    quickPostSub: 'अपना पुराना मैसेज पेस्ट करें या आसान फॉर्म भरें — तुरंत मैच और 3-वे चेन देखें।',
+    smartPasteTab: 'स्मार्ट पेस्ट (10 सेकंड)',
+    guidedFormTab: 'आसान फॉर्म',
+    submitPost: 'पब्लिश करें और मैच देखें',
+    autoFillBtn: 'डिटेल्स ऑटो-भरें',
+    sharePoster: 'पोस्टर शेयर',
+    downloadPoster: 'पोस्टर PNG डाउनलोड',
+    reportOutdated: 'रिपोर्ट',
+    footerText: 'IRMutual (irmutual.in) — स्वतंत्र भारतीय रेल पारस्परिक स्थानांतरण डायरेक्टरी • IREM Vol-I Para 226 अनुरूप',
+  },
+} as const;
+
+export type I18nKey = keyof typeof I18N.en;
+
+export function t(lang: AppLang, key: I18nKey): string {
+  return I18N[lang]?.[key] || I18N.en[key];
+}

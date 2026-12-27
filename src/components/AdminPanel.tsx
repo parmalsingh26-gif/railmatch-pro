@@ -84,6 +84,7 @@ export default function AdminPanel() {
   const [health, setHealth] = useState<any>(null);
   const [search, setSearch] = useState('');
   const [poolSearch, setPoolSearch] = useState('');
+  const [reportedOnly, setReportedOnly] = useState(false);
   const [poolItems, setPoolItems] = useState<any[]>([]);
   const [poolTotal, setPoolTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -125,14 +126,17 @@ export default function AdminPanel() {
   const loadPool = useCallback(async () => {
     if (user?.role !== 'admin') return;
     setPoolLoading(true);
-    const qs = poolSearch.trim() ? `?q=${encodeURIComponent(poolSearch.trim())}` : '';
+    const params = new URLSearchParams();
+    if (poolSearch.trim()) params.set('q', poolSearch.trim());
+    if (reportedOnly) params.set('reportedOnly', 'true');
+    const qs = params.toString() ? `?${params.toString()}` : '';
     const { ok, data } = await apiFetch(`/api/admin/community-posts${qs}`);
     if (ok && data) {
       setPoolItems(Array.isArray(data.items) ? data.items : []);
       setPoolTotal(Number(data.total) || 0);
     }
     setPoolLoading(false);
-  }, [user, poolSearch]);
+  }, [user, poolSearch, reportedOnly]);
 
   const loadConfig = useCallback(async () => {
     if (user?.role !== 'admin') return;
@@ -605,6 +609,16 @@ export default function AdminPanel() {
               >
                 {sanitizing ? 'Cleaning…' : 'Clean Names'}
               </button>
+              <button
+                onClick={() => setReportedOnly((r) => !r)}
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold border cursor-pointer transition-colors ${
+                  reportedOnly
+                    ? 'bg-rose-600 text-white border-rose-600'
+                    : 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
+                }`}
+              >
+                {reportedOnly ? 'Showing Reported' : 'Flagged / Reported'}
+              </button>
               <div className="relative w-full sm:w-52">
                 <Search size={15} className="absolute left-3 top-2.5 text-slate-400" />
                 <input
@@ -637,7 +651,14 @@ export default function AdminPanel() {
                   poolItems.map((p) => (
                     <tr key={p._id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/40">
                       <td className="px-4 py-3 font-bold text-slate-800 dark:text-white">
-                        <div>{p.senderName}</div>
+                        <div className="flex items-center gap-1.5">
+                          <span>{p.senderName}</span>
+                          {Number(p.reportCount) > 0 && (
+                            <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-black">
+                              ⚑ {p.reportCount}
+                            </span>
+                          )}
+                        </div>
                         {p.contactMobile && <div className="font-mono text-[10px] text-slate-500">{p.contactMobile}</div>}
                       </td>
                       <td className="px-4 py-3">{p.zone} ({p.division})</td>

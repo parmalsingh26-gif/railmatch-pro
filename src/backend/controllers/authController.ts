@@ -10,6 +10,7 @@ import { signToken, type AuthRequest } from '../middlewares/auth';
 import { ENV } from '../config/env';
 import { normalizeDepartment } from '../../data/railwayMasterData';
 import { cache } from '../services/cacheService';
+import { triggerMatchingAlertsForListing } from '../services/alertService';
 
 const BCRYPT_ROUNDS = 10;
 const MAX_FAILED_ATTEMPTS = 5;
@@ -169,6 +170,20 @@ export const registerAndOnboard = async (req: Request, res: Response, next: any)
     cache.invalidate('stats:');
     cache.invalidate('analytics:');
     cache.invalidate('matches:');
+    cache.invalidate('smart:');
+
+    triggerMatchingAlertsForListing({
+      userId: String(user._id),
+      senderName: user.name,
+      zone: data.zone,
+      division: data.division,
+      wantedZones: data.wantedZones,
+      wantedDivisions: data.wantedDivisions || [],
+      department: normalizedDept,
+      post: data.post,
+      gradePay: data.gradePay,
+      category: data.category,
+    }).catch(() => {});
 
     const token = signToken({
       hrmsId: user.hrmsId,
@@ -318,11 +333,109 @@ export const getCurrentSession = async (req: AuthRequest, res: Response, next: a
     if (user.status === 'Suspended') {
       return res.status(403).json({ message: 'This account has been suspended.' });
     }
-    const transferRequest = await TransferRequest.findOne({ userId: user._id, isActive: true });
+    const transferRequest = await TransferRequest.findOne({ userId: user._id }).sort({ updatedAt: -1 });
     return res.json({
       user: serializeUserSafe(user, true),
       transferRequest,
     });
+  } catch (err: any) {
+    next(err);
+  }
+};
+
+export const changePassword = async (req: AuthRequest, res: Response, next: any) => {
+  try {
+    const currentPassword = String(req.body?.currentPassword || '');
+    const newPassword = String(req.body?.newPassword || '');
+    if (!currentPassword || newPassword.length < 8) {
+      return res.status(400).json({ message: 'Current password and a new password (min 8 chars) are required.' });
+    }
+    if (ENV.ADMIN_HRMS_ID && req.user!.hrmsId.toUpperCase() === ENV.ADMIN_HRMS_ID.toUpperCase()) {
+      return res.status(400).json({ message: 'Primary admin password is managed securely in server environment (.env).' });
+    }
+
+    const user = await User.findById(req.user!.userId).select('+password');
+    if (!user || !user.password) {
+      return res.status(404).json({ message: 'Account not found.' });
+    }
+    const ok = await bcrypt.compare(currentPassword, user.password);
+    if (!ok) {
+      return res.status(401).json({ message: 'Current password is incorrect.' });
+    }
+
+    user.password = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
+    user.failedLoginAttempts = 0;
+    user.lockUntil = null;
+    await user.save();
+
+    await Notification.create({
+      userId: user._id,
+      type: 'system',
+      title: 'Password Updated',
+      message: 'Your account password was changed successfully.',
+    }).catch(() => {});
+
+    return res.json({ message: 'Password updated successfully.' });
+  } catch (err: any) {
+    next(err);
+  }
+};
+
+export const forgotPasswordReset = async (req: Request, res: Response, next: any) => {
+  try {
+    const hrmsId = String(req.body?.hrmsId || '').trim().toUpperCase();
+    const mobile = String(req.body?.mobile || '').replace(/\D/g, '').slice(-10);
+    const currentZone = String(req.body?.currentZone || '').trim();
+    const newPassword = String(req.body?.newPassword || '');
+
+    if (!hrmsId || mobile.length !== 10 || !currentZone || newPassword.length < 8) {
+      return res.status(400).json({
+        message: 'Provide your HRMS ID, 10-digit registered mobile, current zone, and a new password (min 8 chars).',
+      });
+    }
+
+    if (
+      (ENV.ADMIN_HRMS_ID && hrmsId === ENV.ADMIN_HRMS_ID.toUpperCase()) ||
+      ENV.ADMIN_HRMS_IDS.includes(hrmsId)
+    ) {
+      return res.status(403).json({
+        message: 'Administrator passwords cannot be reset via self-recovery.',
+      });
+    }
+
+    const user = await User.findOne({ hrmsId }).select('+password');
+    if (!user || user.role === 'admin' || user.status === 'Suspended') {
+      return res.status(400).json({ message: 'Details did not match our records.' });
+    }
+
+    const storedMobile = String(user.mobile || '').replace(/\D/g, '').slice(-10);
+    const tr = await TransferRequest.findOne({ userId: user._id }).sort({ updatedAt: -1 }).lean();
+    const zoneMatches = Boolean(tr?.zone && tr.zone.toLowerCase() === currentZone.toLowerCase());
+
+    if (!storedMobile || storedMobile !== mobile || !zoneMatches) {
+      return res.status(400).json({ message: 'Details did not match our records.' });
+    }
+
+    user.password = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
+    user.failedLoginAttempts = 0;
+    user.lockUntil = null;
+    await user.save();
+
+    await AuditLog.create({
+      actorId: user._id,
+      actorHrmsId: user.hrmsId,
+      action: 'USER_PASSWORD_SELF_RESET',
+      meta: { ip: req.ip },
+    }).catch(() => {});
+
+    await Notification.create({
+      userId: user._id,
+      type: 'system',
+      title: 'Password Reset Successful',
+      message: 'Your password was reset after verifying your registered mobile and zone.',
+    }).catch(() => {});
+
+    return res.json({ message: 'Password reset successfully! You can now sign in with your new password.' });
   } catch (err: any) {
     next(err);
   }

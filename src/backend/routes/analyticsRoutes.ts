@@ -23,17 +23,19 @@ router.get('/stats', async (_req: Request, res: Response, next: any) => {
         communityPosts: 0,
         verifiedUsers: 0,
         connectionsAccepted: 0,
+        completedTransfers: 0,
         zonesCovered: RAILWAY_ZONES.length,
         source: 'offline',
       });
     }
 
-    const [activeRequests, communityPosts, verifiedUsers, connectionsAccepted, pendingConnections] = await Promise.all([
+    const [activeRequests, communityPosts, verifiedUsers, connectionsAccepted, pendingConnections, completedTransfers] = await Promise.all([
       TransferRequest.countDocuments({ isActive: true }).maxTimeMS(5000),
       CommunityPost.countDocuments({ isActive: true }).maxTimeMS(5000),
       User.countDocuments({ isVerified: true }).maxTimeMS(5000),
       Connection.countDocuments({ status: 'accepted' }).maxTimeMS(5000),
       Connection.countDocuments({ status: 'pending' }).maxTimeMS(5000),
+      TransferRequest.countDocuments({ transferStatus: 'completed' }).maxTimeMS(5000),
     ]);
 
     const payload = {
@@ -42,6 +44,7 @@ router.get('/stats', async (_req: Request, res: Response, next: any) => {
       verifiedUsers,
       connectionsAccepted,
       pendingConnections,
+      completedTransfers,
       zonesCovered: RAILWAY_ZONES.length,
       source: 'live',
     };

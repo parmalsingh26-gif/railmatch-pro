@@ -1,6 +1,10 @@
 import express from 'express';
 import { registerAndOnboard } from '../controllers/authController';
-import { getUserProfile, updateUserProfile } from '../controllers/userController';
+import {
+  getUserProfile,
+  updateUserProfile,
+  updateTransferStatus,
+} from '../controllers/userController';
 import { authenticateJWT, requireOwnerOrAdmin } from '../middlewares/auth';
 import { requireDb } from '../middlewares/security';
 
@@ -10,5 +14,12 @@ const router = express.Router();
 router.post('/onboard', requireDb, registerAndOnboard);
 router.get('/users/:hrmsId', requireDb, authenticateJWT, requireOwnerOrAdmin('hrmsId'), getUserProfile);
 router.put('/users/:hrmsId', requireDb, authenticateJWT, requireOwnerOrAdmin('hrmsId'), updateUserProfile);
+router.patch(
+  '/users/:hrmsId/transfer-status',
+  requireDb,
+  authenticateJWT,
+  requireOwnerOrAdmin('hrmsId'),
+  updateTransferStatus
+);
 
 export default router;

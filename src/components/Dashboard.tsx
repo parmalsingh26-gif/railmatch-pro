@@ -30,6 +30,7 @@ export default function Dashboard({ onNavigate }: { onNavigate: (tab: string) =>
     source: 'loading',
   });
   const [insights, setInsights] = useState<any>(null);
+  const [alerts, setAlerts] = useState<any[]>([]);
   const [copiedShare, setCopiedShare] = useState(false);
 
   useEffect(() => {
@@ -39,7 +40,17 @@ export default function Dashboard({ onNavigate }: { onNavigate: (tab: string) =>
     apiFetch('/api/analytics/insights').then(({ ok, data }) => {
       if (ok && data) setInsights(data);
     });
+    apiFetch('/api/alerts').then(({ ok, data }) => {
+      if (ok && Array.isArray(data?.alerts)) setAlerts(data.alerts);
+    });
   }, []);
+
+  const handleDeleteAlert = async (id: string) => {
+    const { ok } = await apiFetch(`/api/alerts/${id}`, { method: 'DELETE' });
+    if (ok) {
+      setAlerts((prev) => prev.filter((a) => a._id !== id));
+    }
+  };
 
   const shareText = buildWhatsAppTransferMessage(user, transferRequest);
   const whatsappShareUrl = `https://wa.me/?text=${encodeURIComponent(shareText)}`;
@@ -263,6 +274,33 @@ export default function Dashboard({ onNavigate }: { onNavigate: (tab: string) =>
             <QuickAction icon={ShieldCheck} title="What-If Rule Simulator" desc="Test IREM reversion & roster" onClick={() => onNavigate('rules')} />
             <QuickAction icon={Map} title="All-India Zone Demand" desc="18 zones live supply/demand" onClick={() => onNavigate('heatmap')} />
           </div>
+          {alerts.length > 0 && (
+            <div className="mt-5 pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2">
+              <div className="text-[11px] font-black uppercase tracking-wider text-slate-400">
+                Active Match Alerts ({alerts.length})
+              </div>
+              {alerts.map((a) => (
+                <div
+                  key={a._id}
+                  className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="font-bold text-slate-800 dark:text-white truncate">{a.label}</div>
+                    <div className="text-[10px] text-emerald-700 dark:text-emerald-300">
+                      {a.matchCount ? `${a.matchCount} alert(s) triggered` : 'Watching live listings'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteAlert(a._id)}
+                    className="text-rose-600 hover:text-rose-800 font-bold text-[11px] px-2 py-0.5 cursor-pointer shrink-0"
+                  >
+                    Remove
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>

@@ -28,6 +28,8 @@ import {
 } from '../../data/railwayMasterData';
 import { isDbConnected } from '../config/db';
 import { cache } from '../services/cacheService';
+import { executeSmartSearch } from '../services/smartSearchService';
+import { triggerMatchingAlertsForListing } from '../services/alertService';
 import { ENV } from '../config/env';
 
 const router = express.Router();
@@ -716,6 +718,273 @@ router.delete('/posts/:id', authenticateJWT, requireDb, async (req: AuthRequest,
     await CommunityPost.deleteOne({ _id: post._id });
     cache.invalidate('stats:');
     return res.json({ success: true });
+  } catch (err: any) {
+    next(err);
+  }
+});
+
+// Public Quick-Post rate limiters
+const parseBioLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: 'Too many parse attempts. Please wait a moment.' },
+  validate: { xForwardedForHeader: false, default: true },
+});
+
+const quickPostLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 12,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: 'Posting limit reached for this hour. Please try again shortly.' },
+  validate: { xForwardedForHeader: false, default: true },
+});
+
+// POST /api/community/parse-bio — Public 10-second smart bio-data parser + instant match preview
+router.post('/parse-bio', parseBioLimiter, async (req: Request, res: Response) => {
+  const text = String(req.body?.text || '').trim().slice(0, 2500);
+  if (text.length < 12) {
+    return res.status(400).json({ message: 'Please paste a mutual transfer message (at least 12 characters).' });
+  }
+
+  const parsed = parseChatDump({
+    rawText: text,
+    format: 'raw',
+    source: 'manual',
+    sourceGroup: 'IRMutual Direct Post',
+    maxPosts: 1,
+  });
+
+  const best = parsed.posts[0];
+  if (!best) {
+    return res.json({
+      extracted: null,
+      preview: { exactTotal: 0, nearbyTotal: 0, chainCount: 0 },
+      message: 'Could not auto-detect details. Please fill the Guided Form tab directly.',
+    });
+  }
+
+  const extracted = {
+    name: best.senderName && best.senderName !== 'Group Member' ? sanitizeEmployeeDisplayName(best.senderName) : '',
+    zone: best.zone || '',
+    division: best.division && best.division !== 'Unspecified' ? best.division : '',
+    station: best.station && best.station !== 'Unspecified' ? best.station : '',
+    department: normalizeDepartment(best.department || ''),
+    post: best.post && best.post !== 'Unspecified' ? best.post : '',
+    gradePay: best.gradePay || '',
+    category: best.category || 'UR',
+    wantedZones: best.wantedZones || [],
+    wantedDivisions: best.wantedDivisions || [],
+    contactMobile: best.contactMobile || '',
+    hrmsId: best.hrmsId || '',
+    confidence: best.confidence,
+  };
+
+  let preview = { exactTotal: 0, nearbyTotal: 0, chainCount: 0 };
+  if (isDbConnected() && (extracted.division || extracted.zone)) {
+    try {
+      const q = [
+        extracted.division || extracted.zone,
+        extracted.wantedDivisions[0] || extracted.wantedZones[0] ? 'to' : '',
+        extracted.wantedDivisions[0] || extracted.wantedZones[0] || '',
+        extracted.post,
+        extracted.gradePay,
+      ]
+        .filter(Boolean)
+        .join(' ');
+      const sr = await executeSmartSearch({
+        q,
+        includeNearby: true,
+        isAuthenticated: false,
+        limit: 4,
+      });
+      preview = {
+        exactTotal: sr.exactTotal,
+        nearbyTotal: sr.nearbyTotal,
+        chainCount: sr.chainRoutes.length,
+      };
+    } catch {
+      // non-fatal preview error
+    }
+  }
+
+  return res.json({ extracted, preview });
+});
+
+// POST /api/community/quick-post — Public or authenticated 1-step transfer submission + instant live matches
+router.post('/quick-post', quickPostLimiter, optionalAuth, requireDb, async (req: AuthRequest, res: Response, next: any) => {
+  try {
+    const body = req.body || {};
+    const name = sanitizeEmployeeDisplayName(String(body.name || '').trim().slice(0, 80));
+    const zone = String(body.zone || '').trim();
+    const division = String(body.division || 'Unspecified').trim().slice(0, 80);
+    const station = String(body.station || 'Unspecified').trim().slice(0, 60);
+    const department = normalizeDepartment(String(body.department || '').trim());
+    const post = String(body.post || 'Unspecified').trim().slice(0, 80);
+    const gradePay = String(body.gradePay || '1900').replace(/\D/g, '').slice(0, 6) || '1900';
+    const allowedCats = ['UR', 'OBC', 'SC', 'ST', 'EWS'];
+    const rawCat = String(body.category || 'UR').toUpperCase();
+    const category = (allowedCats.includes(rawCat) ? rawCat : 'UR') as 'UR' | 'OBC' | 'SC' | 'ST' | 'EWS';
+    const wantedZones: string[] = Array.isArray(body.wantedZones)
+      ? body.wantedZones.map((s: any) => String(s || '').trim()).filter(Boolean).slice(0, 6)
+      : String(body.wantedZones || '').split(',').map((s) => s.trim()).filter(Boolean).slice(0, 6);
+    const wantedDivisions: string[] = Array.isArray(body.wantedDivisions)
+      ? body.wantedDivisions.map((s: any) => String(s || '').trim()).filter(Boolean).slice(0, 8)
+      : String(body.wantedDivisions || '').split(',').map((s) => s.trim()).filter(Boolean).slice(0, 8);
+    const contactMobile = String(body.contactMobile || '').replace(/\D/g, '').slice(-10);
+    const hrmsId = String(body.hrmsId || req.user?.hrmsId || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
+
+    if (!name || !zone || wantedZones.length === 0) {
+      return res.status(400).json({
+        message: 'Name, current zone, and at least one wanted zone are required.',
+      });
+    }
+
+    let savedListing: any = null;
+    if (req.user?.userId) {
+      savedListing = await TransferRequest.findOneAndUpdate(
+        { userId: req.user.userId },
+        {
+          $set: {
+            userId: req.user.userId,
+            zone,
+            division: division || 'Unspecified',
+            station: station.toUpperCase(),
+            department,
+            post: post || 'Unspecified',
+            gradePay,
+            category,
+            wantedZones,
+            wantedDivisions,
+            isActive: true,
+            transferStatus: 'active',
+            completedAt: null,
+          },
+        },
+        { new: true, upsert: true, setDefaultsOnInsert: true }
+      );
+    } else {
+      const rawMessage = `Name: ${name} | From: ${division}, ${zone}${station !== 'Unspecified' ? ` (${station})` : ''} | Post: ${post} (${department}, GP ${gradePay}, ${category}) | Want: ${wantedDivisions.length ? wantedDivisions.join(', ') : wantedZones.join(', ')}${contactMobile.length === 10 ? ` | Mob: ${contactMobile}` : ''}`;
+      const contentHash = computeContentHash({
+        senderName: name,
+        zone,
+        department,
+        gradePay,
+        contactMobile: contactMobile.length === 10 ? contactMobile : undefined,
+        wantedZones,
+        rawMessage,
+      });
+      const dedupKey = computeDedupKey({
+        zone,
+        division,
+        department,
+        gradePay,
+        contactMobile: contactMobile.length === 10 ? contactMobile : undefined,
+        hrmsId: hrmsId || undefined,
+        wantedZones,
+        wantedDivisions,
+        senderName: name,
+      });
+
+      const expiresAt = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000);
+      savedListing = await CommunityPost.findOneAndUpdate(
+        { dedupKey },
+        {
+          $set: {
+            contentHash,
+            dedupKey,
+            source: 'manual',
+            sourceGroup: 'IRMutual Direct Post',
+            senderName: name,
+            contactMobile: contactMobile.length === 10 ? contactMobile : undefined,
+            hrmsId: hrmsId || undefined,
+            zone,
+            division: division || 'Unspecified',
+            station: station || 'Unspecified',
+            department,
+            post: post || 'Unspecified',
+            gradePay,
+            category,
+            wantedZones,
+            wantedDivisions,
+            wantedStations: [],
+            rawMessage,
+            confidence: 95,
+            postedAt: new Date(),
+            isActive: true,
+            expiresAt,
+          },
+        },
+        { new: true, upsert: true, setDefaultsOnInsert: true }
+      );
+    }
+
+    cache.invalidate('stats:');
+    cache.invalidate('analytics:');
+    cache.invalidate('matches:');
+    cache.invalidate('smart:');
+    cache.invalidate('community:');
+    cache.invalidate('sahayak:');
+
+    triggerMatchingAlertsForListing({
+      userId: req.user?.userId,
+      senderName: name,
+      zone,
+      division,
+      wantedZones,
+      wantedDivisions,
+      department,
+      post,
+      gradePay,
+      category,
+    }).catch(() => {});
+
+    const matchQuery = [
+      division && division !== 'Unspecified' ? division : zone,
+      'to',
+      wantedDivisions[0] || wantedZones[0],
+      post && post !== 'Unspecified' ? post : '',
+      gradePay,
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    const sr = await executeSmartSearch({
+      q: matchQuery,
+      includeNearby: true,
+      isAuthenticated: Boolean(req.user?.userId),
+      limit: 6,
+    });
+
+    return res.status(201).json({
+      ok: true,
+      message: 'Your mutual transfer listing is now live!',
+      listing: {
+        name,
+        hrmsId: hrmsId || undefined,
+        zone,
+        division,
+        station,
+        department,
+        post,
+        gradePay,
+        category,
+        wantedZones,
+        wantedDivisions,
+        contactMobile: contactMobile.length === 10 ? contactMobile : undefined,
+        listingType: req.user?.userId ? 'hrms' : 'pool',
+      },
+      matchQuery,
+      instantMatches: {
+        exactItems: sr.exactItems.slice(0, 4),
+        exactTotal: sr.exactTotal,
+        nearbyItems: sr.nearbyItems.slice(0, 2),
+        nearbyTotal: sr.nearbyTotal,
+        chainRoutes: sr.chainRoutes.slice(0, 2),
+      },
+    });
   } catch (err: any) {
     next(err);
   }

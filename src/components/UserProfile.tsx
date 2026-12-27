@@ -1,8 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { useUser } from '../context/UserContext';
-import { User, MapPin, Briefcase, Edit2, Check, X, FileText, ShieldCheck, AlertCircle } from 'lucide-react';
+import { User, MapPin, Briefcase, Edit2, Check, X, FileText, ShieldCheck, AlertCircle, Download, KeyRound, PauseCircle, CheckCircle2, PlayCircle } from 'lucide-react';
+import { toast } from 'sonner';
 import CoverLetterGenerator from './CoverLetterGenerator';
 import { apiFetch, escapeHtml, openPrintableDocument } from '../lib/api';
+import { downloadOrShareTransferPoster } from '../lib/posterGenerator';
 import {
   RAILWAY_ZONES,
   RAILWAY_DEPARTMENTS,
@@ -48,6 +50,74 @@ export default function UserProfile() {
   });
 
   const [formData, setFormData] = useState(buildInitialForm);
+  const [statusBusy, setStatusBusy] = useState(false);
+  const [pwdForm, setPwdForm] = useState({ currentPassword: '', newPassword: '' });
+  const [pwdBusy, setPwdBusy] = useState(false);
+
+  const handleStatusChange = async (status: 'active' | 'paused' | 'completed') => {
+    if (!user) return;
+    setStatusBusy(true);
+    try {
+      const { ok, data } = await apiFetch(`/api/users/${user.hrmsId}/transfer-status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      });
+      if (!ok) {
+        toast.error(data?.message || 'Could not update listing status.');
+        return;
+      }
+      if (data?.transferRequest) setTransferRequest(data.transferRequest);
+      toast.success(data?.message || 'Listing status updated!');
+    } finally {
+      setStatusBusy(false);
+    }
+  };
+
+  const handleDownloadPoster = async () => {
+    if (!user || !transferRequest) return;
+    try {
+      await downloadOrShareTransferPoster({
+        name: user.name,
+        hrmsId: user.hrmsId,
+        zone: transferRequest.zone,
+        division: transferRequest.division,
+        station: transferRequest.station,
+        department: transferRequest.department,
+        post: transferRequest.post,
+        gradePay: transferRequest.gradePay,
+        category: transferRequest.category,
+        wantedZones: transferRequest.wantedZones || [],
+        wantedDivisions: transferRequest.wantedDivisions || [],
+        listingType: 'you',
+      }, 'download');
+      toast.success('Your shareable transfer poster PNG is downloaded!');
+    } catch {
+      toast.error('Could not generate poster PNG.');
+    }
+  };
+
+  const handlePasswordChange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (pwdForm.newPassword.length < 8) {
+      toast.error('New password must be at least 8 characters.');
+      return;
+    }
+    setPwdBusy(true);
+    try {
+      const { ok, data } = await apiFetch('/api/auth/change-password', {
+        method: 'POST',
+        body: JSON.stringify(pwdForm),
+      });
+      if (!ok) {
+        toast.error(data?.message || 'Could not change password.');
+        return;
+      }
+      setPwdForm({ currentPassword: '', newPassword: '' });
+      toast.success(data?.message || 'Password updated!');
+    } finally {
+      setPwdBusy(false);
+    }
+  };
 
   useEffect(() => {
     setFormData(buildInitialForm());
@@ -305,6 +375,88 @@ export default function UserProfile() {
           </div>
         </div>
       </div>
+
+      {/* Listing Lifecycle Status & Viral Poster Export */}
+      {transferRequest && (
+        <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-sm flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
+          <div className="space-y-2">
+            <div className="text-xs font-extrabold uppercase tracking-wider text-slate-400">
+              Listing Visibility Status
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {(
+                [
+                  { id: 'active', label: 'Active (Live)', icon: PlayCircle, activeCls: 'bg-emerald-600 text-white border-emerald-600' },
+                  { id: 'paused', label: 'Paused', icon: PauseCircle, activeCls: 'bg-amber-500 text-white border-amber-500' },
+                  { id: 'completed', label: 'Transfer Completed', icon: CheckCircle2, activeCls: 'bg-[#0A2E2E] text-white border-[#0A2E2E]' },
+                ] as const
+              ).map((s) => {
+                const currentStatus = (transferRequest as any).transferStatus || (transferRequest.isActive ? 'active' : 'paused');
+                const isSelected = currentStatus === s.id;
+                const Icon = s.icon;
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    disabled={statusBusy}
+                    onClick={() => handleStatusChange(s.id)}
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer disabled:opacity-50 ${
+                      isSelected
+                        ? s.activeCls
+                        : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    <Icon size={14} /> {s.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleDownloadPoster}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#C85A26] hover:opacity-90 text-white text-xs font-extrabold cursor-pointer shrink-0"
+          >
+            <Download size={15} /> Download My Poster (PNG)
+          </button>
+        </div>
+      )}
+
+      {/* Change Password Card */}
+      <form
+        onSubmit={handlePasswordChange}
+        className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-sm space-y-3"
+      >
+        <div className="flex items-center gap-2 text-sm font-extrabold text-slate-800 dark:text-white">
+          <KeyRound size={17} className="text-[#0D6B5E]" /> Change Account Password
+        </div>
+        <div className="grid sm:grid-cols-3 gap-3">
+          <input
+            type="password"
+            required
+            value={pwdForm.currentPassword}
+            onChange={(e) => setPwdForm((p) => ({ ...p, currentPassword: e.target.value }))}
+            placeholder="Current Password"
+            className="px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm outline-none"
+          />
+          <input
+            type="password"
+            required
+            value={pwdForm.newPassword}
+            onChange={(e) => setPwdForm((p) => ({ ...p, newPassword: e.target.value }))}
+            placeholder="New Password (min 8 chars)"
+            className="px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm outline-none"
+          />
+          <button
+            type="submit"
+            disabled={pwdBusy}
+            className="py-2.5 px-4 rounded-xl bg-[#0A2E2E] hover:bg-[#0D6B5E] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+          >
+            {pwdBusy ? 'Updating...' : 'Update Password'}
+          </button>
+        </div>
+      </form>
 
       <CoverLetterGenerator />
     </div>

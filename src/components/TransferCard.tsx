@@ -8,6 +8,8 @@ import {
   AlertTriangle,
   ShieldAlert,
   TrainFront,
+  Share2,
+  Flag,
 } from 'lucide-react';
 import { RAILWAY_ZONES } from '../data/railwayMasterData';
 import { SpotlightCard } from './ui/SpotlightCard';
@@ -176,6 +178,8 @@ export const TransferCard: React.FC<{
   onUnlock?: () => void;
   onConnect?: () => void;
   onViewRules?: () => void;
+  onSharePoster?: (item: TransferCardData) => void;
+  onReport?: (item: TransferCardData) => void;
 }> = React.memo(({
   item,
   variant = 'card',
@@ -186,6 +190,8 @@ export const TransferCard: React.FC<{
   onUnlock,
   onConnect,
   onViewRules,
+  onSharePoster,
+  onReport,
 }) => {
   const fromZoneCode = getZoneCode(item.zone);
   const fromBigCode = getStationCode(item.station, item.division, item.zone);
@@ -485,7 +491,29 @@ export const TransferCard: React.FC<{
             )}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0 ml-auto">
+          <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+            {onSharePoster && (
+              <button
+                type="button"
+                onClick={() => onSharePoster(item)}
+                className="glass-chip p-1.5 rounded-xl text-[#0A2E2E] dark:text-teal-200 hover:bg-white transition-colors cursor-pointer"
+                title="Download / Share Poster PNG"
+                aria-label="Share transfer poster"
+              >
+                <Share2 size={14} />
+              </button>
+            )}
+            {onReport && item.listingType === 'pool' && (
+              <button
+                type="button"
+                onClick={() => onReport(item)}
+                className="glass-chip p-1.5 rounded-xl text-[#5C625F] hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                title="Report outdated / wrong number"
+                aria-label="Report listing"
+              >
+                <Flag size={13} />
+              </button>
+            )}
             {onViewRules && (
               <button
                 onClick={onViewRules}

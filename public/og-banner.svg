@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#072222"/>
+      <stop offset="60%" stop-color="#0A2E2E"/>
+      <stop offset="100%" stop-color="#0D4F47"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0D6B5E"/>
+      <stop offset="100%" stop-color="#C85A26"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="630" fill="url(#bg)"/>
+  <circle cx="1050" cy="110" r="240" fill="#0D6B5E" opacity="0.22"/>
+  <circle cx="130" cy="560" r="220" fill="#C85A26" opacity="0.14"/>
+  <rect x="72" y="72" width="1056" height="486" rx="36" fill="#FBF8F3" opacity="0.06" stroke="#FBF8F3" stroke-opacity="0.14" stroke-width="2"/>
+  <!-- Brand Mark -->
+  <rect x="116" y="128" width="76" height="76" rx="20" fill="#FBF8F3"/>
+  <path d="M134 157h32l-8-8 4-4 14 14-14 14-4-4 8-8h-32v-4z" fill="#0A2E2E"/>
+  <path d="M174 176h-32l8 8-4 4-14-14 14-14 4 4-8 8h32v4z" fill="#0D6B5E"/>
+  <text x="216" y="168" font-family="system-ui, -apple-system, sans-serif" font-size="44" font-weight="800" fill="#FBF8F3">IRMutual</text>
+  <text x="216" y="198" font-family="monospace" font-size="22" font-weight="600" fill="#7CE3C6">irmutual.in</text>
+  <!-- Main Headline -->
+  <text x="116" y="300" font-family="Georgia, serif" font-size="60" font-weight="700" fill="#FBF8F3">Indian Railways</text>
+  <text x="116" y="370" font-family="Georgia, serif" font-size="60" font-weight="700" fill="#F2B892">Mutual Transfer Portal</text>
+  <!-- Subline -->
+  <text x="116" y="432" font-family="system-ui, -apple-system, sans-serif" font-size="26" font-weight="500" fill="#CBE0DC">All 18 Zones • 70+ Divisions • 2-Way &amp; 3-Way Chains • Official PDF Proformas</text>
+  <!-- Bottom Accent Bar & Pills -->
+  <rect x="116" y="476" width="968" height="4" rx="2" fill="url(#accent)"/>
+  <text x="116" y="520" font-family="monospace" font-size="20" font-weight="600" fill="#FBF8F3">FREE SEARCH  •  LIVE VOICE ASSISTANT  •  IREM PARA 226</text>
+</svg>

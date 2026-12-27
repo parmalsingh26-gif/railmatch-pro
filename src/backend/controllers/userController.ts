@@ -6,6 +6,7 @@ import type { AuthRequest } from '../middlewares/auth';
 import { serializeUserSafe } from './authController';
 import { normalizeDepartment } from '../../data/railwayMasterData';
 import { cache } from '../services/cacheService';
+import { triggerMatchingAlertsForListing } from '../services/alertService';
 
 export const getUserProfile = async (req: AuthRequest, res: Response, next: any) => {
   try {
@@ -18,7 +19,7 @@ export const getUserProfile = async (req: AuthRequest, res: Response, next: any)
     const isOwnerOrAdmin =
       req.user?.role === 'admin' || req.user?.hrmsId.toUpperCase() === hrmsId;
 
-    const transferRequest = await TransferRequest.findOne({ userId: user._id, isActive: true });
+    const transferRequest = await TransferRequest.findOne({ userId: user._id }).sort({ updatedAt: -1 });
     return res.json({
       user: serializeUserSafe(user, isOwnerOrAdmin),
       transferRequest,
@@ -84,10 +85,74 @@ export const updateUserProfile = async (req: AuthRequest, res: Response, next: a
     cache.invalidate('stats:');
     cache.invalidate('analytics:');
     cache.invalidate('matches:');
+    cache.invalidate('smart:');
+
+    if (transferRequest && transferRequest.isActive) {
+      triggerMatchingAlertsForListing({
+        userId: String(existingUser._id),
+        senderName: user?.name || existingUser.name,
+        zone: transferRequest.zone,
+        division: transferRequest.division,
+        wantedZones: transferRequest.wantedZones,
+        wantedDivisions: transferRequest.wantedDivisions,
+        department: transferRequest.department,
+        post: transferRequest.post,
+        gradePay: transferRequest.gradePay,
+        category: transferRequest.category,
+      }).catch(() => {});
+    }
 
     return res.json({
       user: serializeUserSafe(user, true),
       transferRequest,
+    });
+  } catch (err: any) {
+    next(err);
+  }
+};
+
+export const updateTransferStatus = async (req: AuthRequest, res: Response, next: any) => {
+  try {
+    const hrmsId = String(req.params.hrmsId || '').toUpperCase();
+    const status = String(req.body?.status || '').toLowerCase();
+    if (!['active', 'paused', 'completed'].includes(status)) {
+      return res.status(400).json({ message: 'Status must be active, paused, or completed.' });
+    }
+
+    const user = await User.findOne({ hrmsId });
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    const transferRequest = await TransferRequest.findOneAndUpdate(
+      { userId: user._id },
+      {
+        $set: {
+          transferStatus: status,
+          isActive: status === 'active',
+          completedAt: status === 'completed' ? new Date() : null,
+        },
+      },
+      { new: true, sort: { updatedAt: -1 } }
+    );
+
+    if (!transferRequest) {
+      return res.status(404).json({ message: 'No transfer request found for this profile.' });
+    }
+
+    cache.invalidate('stats:');
+    cache.invalidate('analytics:');
+    cache.invalidate('matches:');
+    cache.invalidate('smart:');
+
+    return res.json({
+      transferRequest,
+      message:
+        status === 'completed'
+          ? 'Congratulations! Your listing is marked Transfer Completed and hidden from search.'
+          : status === 'paused'
+            ? 'Listing paused. You will not receive new requests until you reactivate.'
+            : 'Listing reactivated and live again!',
     });
   } catch (err: any) {
     next(err);

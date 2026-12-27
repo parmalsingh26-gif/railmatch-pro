@@ -330,7 +330,11 @@ router.get('/community-posts', async (req: AuthRequest, res: Response, next: any
     const page = Math.max(1, parseInt(String(req.query.page || '1'), 10) || 1);
     const limit = Math.max(1, Math.min(50, parseInt(String(req.query.limit || '20'), 10) || 20));
     const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 80) : '';
+    const reportedOnly = req.query.reportedOnly === 'true';
     const filter: Record<string, any> = {};
+    if (reportedOnly) {
+      filter.reportCount = { $gt: 0 };
+    }
     if (q) {
       const safe = new RegExp(escapeRegex(q), 'i');
       filter.$or = [
@@ -806,6 +810,37 @@ router.post('/users/:id/unlock', async (req: AuthRequest, res: Response, next: a
     }).catch(() => {});
 
     return res.json({ user, message: `Account ${user.hrmsId} unlocked.` });
+  } catch (err: any) {
+    next(err);
+  }
+});
+
+// POST /api/admin/users/:id/reset-password - Admin assisted temporary password reset for non-admin users
+router.post('/users/:id/reset-password', async (req: AuthRequest, res: Response, next: any) => {
+  try {
+    const newPassword = String(req.body?.newPassword || '').trim();
+    if (newPassword.length < 8) {
+      return res.status(400).json({ message: 'Temporary password must be at least 8 characters.' });
+    }
+    const target = await User.findById(req.params.id);
+    if (!target) return res.status(404).json({ message: 'User not found.' });
+    if (target.role === 'admin') {
+      return res.status(403).json({ message: 'Admin passwords cannot be reset from this panel.' });
+    }
+    const bcryptMod = await import('bcryptjs');
+    target.password = await bcryptMod.default.hash(newPassword, 10);
+    target.failedLoginAttempts = 0;
+    target.lockUntil = null;
+    await target.save();
+
+    await AuditLog.create({
+      actorId: req.user!.userId,
+      actorHrmsId: req.user!.hrmsId,
+      action: 'ADMIN_RESET_USER_PASSWORD',
+      target: target.hrmsId,
+    }).catch(() => {});
+
+    return res.json({ message: `Temporary password set for ${target.hrmsId}.` });
   } catch (err: any) {
     next(err);
   }

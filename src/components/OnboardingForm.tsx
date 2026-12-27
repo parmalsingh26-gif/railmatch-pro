@@ -38,6 +38,40 @@ export default function OnboardingForm({
 }) {
   const { setUser, setTransferRequest } = useUser();
   const [mode, setMode] = useState<'login' | 'register'>(initialMode);
+  const [showForgot, setShowForgot] = useState(false);
+  const [forgotForm, setForgotForm] = useState({
+    hrmsId: '',
+    mobile: '',
+    currentZone: 'Northern Railway',
+    newPassword: '',
+  });
+  const [forgotMsg, setForgotMsg] = useState('');
+  const [forgotErr, setForgotErr] = useState('');
+
+  const handleForgotSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setForgotErr('');
+    setForgotMsg('');
+    setLoading(true);
+    try {
+      const { ok, data } = await apiFetch('/api/auth/forgot-password', {
+        method: 'POST',
+        body: JSON.stringify(forgotForm),
+      });
+      if (!ok) {
+        setForgotErr(data?.message || 'Could not reset password.');
+      } else {
+        setForgotMsg(data?.message || 'Password reset successfully! Please sign in.');
+        setLoginHrms(forgotForm.hrmsId.toUpperCase());
+        setLoginPassword('');
+        setTimeout(() => setShowForgot(false), 1600);
+      }
+    } catch {
+      setForgotErr('Network error. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  };
   const [step, setStep] = useState(1);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -373,6 +407,67 @@ export default function OnboardingForm({
             >
               {loading ? 'Verifying...' : requireAdminPin ? 'Verify Admin PIN & Sign In' : 'Sign In Securely'}
             </button>
+            <div className="text-center">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowForgot((v) => !v);
+                  setForgotErr('');
+                  setForgotMsg('');
+                }}
+                className="text-xs font-bold text-[#0D6B5E] hover:underline cursor-pointer"
+              >
+                {showForgot ? 'Hide Password Recovery' : 'Forgot Password? Recover Account'}
+              </button>
+            </div>
+            {showForgot && (
+              <div className="p-4 rounded-2xl bg-[#F3EFE7] border border-[#0A2E2E]/15 space-y-2.5 text-left">
+                <div className="text-xs font-extrabold text-[#0A2E2E] uppercase tracking-wider">
+                  Self-Service Password Recovery
+                </div>
+                <p className="text-[11px] text-[#5C625F]">
+                  Verify your HRMS ID, registered 10-digit mobile &amp; current zone to set a new password.
+                </p>
+                {forgotErr && <div className="text-xs text-rose-600 font-semibold">{forgotErr}</div>}
+                {forgotMsg && <div className="text-xs text-emerald-700 font-semibold">{forgotMsg}</div>}
+                <input
+                  value={forgotForm.hrmsId}
+                  onChange={(e) => setForgotForm((p) => ({ ...p, hrmsId: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10) }))}
+                  placeholder="HRMS ID"
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs uppercase font-semibold"
+                />
+                <input
+                  value={forgotForm.mobile}
+                  onChange={(e) => setForgotForm((p) => ({ ...p, mobile: e.target.value.replace(/\D/g, '').slice(0, 10) }))}
+                  placeholder="Registered 10-digit Mobile"
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs"
+                />
+                <select
+                  value={forgotForm.currentZone}
+                  onChange={(e) => setForgotForm((p) => ({ ...p, currentZone: e.target.value }))}
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs"
+                >
+                  {RAILWAY_ZONES.map((z) => (
+                    <option key={z.name} value={z.name}>{z.name}</option>
+                  ))}
+                </select>
+                <input
+                  type="password"
+                  value={forgotForm.newPassword}
+                  onChange={(e) => setForgotForm((p) => ({ ...p, newPassword: e.target.value }))}
+                  placeholder="New Password (min 8 chars)"
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={handleForgotSubmit}
+                  disabled={loading}
+                  className="w-full py-2 rounded-xl bg-[#C85A26] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  Reset Password
+                </button>
+              </div>
+            )}
             <div className="flex items-center justify-center gap-2 text-xs text-slate-500 pt-2">
               <ShieldCheck size={14} className="text-emerald-500" /> Encrypted sign-in &amp; employee privacy protection
             </div>

@@ -20,9 +20,12 @@ import {
   Phone,
   Lock,
   AlertTriangle,
+  BellPlus,
+  PlusCircle,
 } from 'lucide-react';
 import { useUser } from '../context/UserContext';
 import { apiFetch } from '../lib/api';
+import { downloadOrShareTransferPoster } from '../lib/posterGenerator';
 import { RAILWAY_DEPARTMENTS, RAILWAY_ZONES } from '../data/railwayMasterData';
 import { TransferCard, type TransferCardData } from './TransferCard';
 import { SpotlightCard } from './ui/SpotlightCard';
@@ -62,6 +65,8 @@ export default function ExploreHome({
   onNavigate,
   onRequireAuth,
   onOpenCommand,
+  onOpenQuickPost,
+  onSaveAlert,
   onSeoLink,
   externalQuery,
   quickSuggestions,
@@ -71,6 +76,8 @@ export default function ExploreHome({
   onNavigate: (tab: string) => void;
   onRequireAuth: (mode: 'login' | 'register', reason?: string) => void;
   onOpenCommand?: () => void;
+  onOpenQuickPost?: () => void;
+  onSaveAlert?: (query: string) => void;
   onSeoLink?: (path: string, query: string, title?: string) => void;
   externalQuery?: { query: string; nonce: number } | null;
   quickSuggestions?: string[];
@@ -252,6 +259,32 @@ export default function ExploreHome({
   const handleHubOrMarqueeSelect = (query: string, label?: string) => {
     runSmartSearch(query, { direction: 'any', scroll: true });
     toast.success(`Showing transfers around ${label || query}`);
+  };
+
+  const handleSharePoster = async (item: TransferCardData) => {
+    try {
+      const res = await downloadOrShareTransferPoster(item, 'share');
+      toast.success(
+        res === 'shared' ? 'Transfer poster shared!' : 'Poster PNG downloaded — share it anywhere!'
+      );
+    } catch {
+      toast.error('Could not generate poster PNG.');
+    }
+  };
+
+  const handleReportListing = async (item: TransferCardData) => {
+    if (!user) {
+      onRequireAuth('login', 'Sign in to report outdated or incorrect listings.');
+      return;
+    }
+    const { ok, data } = await apiFetch(`/api/community/posts/${item.id}/report`, {
+      method: 'POST',
+    });
+    if (ok) {
+      toast.success(data?.message || 'Reported to admin for quick review.');
+    } else {
+      toast.error(data?.message || 'Could not report listing right now.');
+    }
   };
 
   const handleConnectHrms = async (item: TransferCardData) => {
@@ -921,7 +954,25 @@ export default function ExploreHome({
               )}
             </div>
 
-            <div className="flex items-center gap-2.5 self-start sm:self-center">
+            <div className="flex items-center gap-2 self-start sm:self-center flex-wrap">
+              {activeQuery && onSaveAlert && (
+                <button
+                  type="button"
+                  onClick={() => onSaveAlert(activeQuery)}
+                  className="glass-chip px-3 py-1.5 rounded-xl text-xs font-bold text-[#0D6B5E] dark:text-teal-300 hover:bg-emerald-50 inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <BellPlus size={13} /> {lang === 'hi' ? 'मैच अलर्ट' : 'Set Alert'}
+                </button>
+              )}
+              {onOpenQuickPost && (
+                <button
+                  type="button"
+                  onClick={onOpenQuickPost}
+                  className="px-3 py-1.5 rounded-xl bg-[#C85A26] hover:opacity-90 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <PlusCircle size={13} /> {lang === 'hi' ? 'ट्रांसफर डालें' : 'Post Yours'}
+                </button>
+              )}
               {/* Animated Cards / Compact List Switcher */}
               <div className="inline-flex items-center p-1 rounded-xl glass-chip">
                 <button
@@ -1160,6 +1211,8 @@ export default function ExploreHome({
                       )
                     }
                     onConnect={() => handleConnectHrms(item)}
+                    onSharePoster={handleSharePoster}
+                    onReport={handleReportListing}
                   />
                 ))}
               </div>
@@ -1239,6 +1292,8 @@ export default function ExploreHome({
                         )
                       }
                       onConnect={() => handleConnectHrms(item)}
+                      onSharePoster={handleSharePoster}
+                      onReport={handleReportListing}
                     />
                   ))}
                 </div>

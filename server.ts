@@ -30,6 +30,7 @@ import analyticsRoutes from './src/backend/routes/analyticsRoutes';
 import aiRoutes from './src/backend/routes/aiRoutes';
 import adminRoutes from './src/backend/routes/adminRoutes';
 import communityRoutes from './src/backend/routes/communityRoutes';
+import alertRoutes from './src/backend/routes/alertRoutes';
 
 process.on('unhandledRejection', (reason) => {
   console.error('[UnhandledRejection]', reason);
@@ -169,6 +170,7 @@ async function startServer() {
   app.use('/api/connections', requireDb, connectionRoutes);
   app.use('/api/notifications', notificationRoutes);
   app.use('/api/saved-matches', requireDb, savedMatchRoutes);
+  app.use('/api/alerts', requireDb, alertRoutes);
   app.use('/api/community', communityRoutes);
   app.use('/api/ai', aiLimiter, aiRoutes);
   app.use('/api', analyticsRoutes);

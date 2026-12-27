@@ -14,6 +14,8 @@ export interface ITransferRequest extends Document {
   wantedDivisions: string[];
   wantedStations: string[];
   isActive: boolean;
+  transferStatus: 'active' | 'paused' | 'completed';
+  completedAt?: Date | null;
   currentStatus: {
     isPromoted: boolean;
     dateOfPromotion?: Date | null;
@@ -41,6 +43,13 @@ const transferRequestSchema = new Schema<ITransferRequest>(
     wantedDivisions: [{ type: String }],
     wantedStations: [{ type: String }],
     isActive: { type: Boolean, default: true },
+    transferStatus: {
+      type: String,
+      enum: ['active', 'paused', 'completed'],
+      default: 'active',
+      index: true,
+    },
+    completedAt: { type: Date, default: null },
     currentStatus: {
       isPromoted: { type: Boolean, default: false },
       dateOfPromotion: { type: Date, default: null },
