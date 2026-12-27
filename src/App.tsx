@@ -1,4 +1,4 @@
-import React, { useState, useEffect, Suspense, lazy } from 'react';
+import React, { useState, useEffect, useRef, Suspense, lazy } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Toaster, toast } from 'sonner';
 import {
@@ -29,6 +29,7 @@ import {
   FileCheck2,
   PlusCircle,
   Download,
+  ChevronDown,
 } from 'lucide-react';
 import ExploreHome from './components/ExploreHome';
 import NotificationsCenter from './components/NotificationsCenter';
@@ -186,6 +187,8 @@ function AppContent() {
   const { user, loading, logout } = useUser();
   const [activeTab, setActiveTab] = useState<string>('explore');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const accountMenuRef = useRef<HTMLDivElement>(null);
   const [cmdkOpen, setCmdkOpen] = useState(false);
   const [quickPostOpen, setQuickPostOpen] = useState(false);
   const [installPrompt, setInstallPrompt] = useState<any>(null);
@@ -214,6 +217,16 @@ function AppContent() {
     onScroll();
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  useEffect(() => {
+    const onOutside = (e: MouseEvent) => {
+      if (accountMenuRef.current && !accountMenuRef.current.contains(e.target as Node)) {
+        setAccountMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    return () => document.removeEventListener('mousedown', onOutside);
   }, []);
 
   useEffect(() => {
@@ -361,10 +374,9 @@ function AppContent() {
   const topNavItems = [
     { id: 'explore', label: lang === 'hi' ? 'खोज' : 'Explore' },
     { id: 'search', label: lang === 'hi' ? 'डायरेक्टरी' : 'Directory' },
-    { id: 'matchmaker', label: lang === 'hi' ? 'मैचमेकर' : 'Mutual Matches' },
-    { id: 'heatmap', label: lang === 'hi' ? 'ज़ोन विश्लेषण' : 'Zone Analytics' },
+    { id: 'matchmaker', label: lang === 'hi' ? 'मैचमेकर' : 'Matches' },
+    { id: 'heatmap', label: lang === 'hi' ? 'ज़ोन विश्लेषण' : 'Analytics' },
     { id: 'forms', label: lang === 'hi' ? 'फॉर्म / PDF' : 'Forms & PDF' },
-    { id: 'guide', label: lang === 'hi' ? 'IREM नियम' : 'IREM Rules' },
   ];
 
   const drawerItems = [
@@ -485,18 +497,18 @@ function AppContent() {
                   <ArrowLeftRight size={16} />
                 </motion.div>
                 <div className="hidden sm:block leading-tight">
-                  <div className="font-extrabold text-[15px] tracking-tight text-[#0A2E2E] dark:text-[#F4F1EA]">
+                  <div className="font-extrabold text-[15px] tracking-tight text-[#0A2E2E] dark:text-[#F4F1EA] whitespace-nowrap">
                     {siteConfig?.siteName || 'IRMutual'}
                   </div>
-                  <div className="text-[10px] font-medium text-[#5C625F] dark:text-[#98A29E]">
-                    irmutual.in • Mutual Transfer Directory
+                  <div className="text-[10px] font-medium text-[#5C625F] dark:text-[#98A29E] whitespace-nowrap">
+                    irmutual.in
                   </div>
                 </div>
               </button>
             </div>
 
             {/* Center Navigation Pills */}
-            <nav className="hidden lg:flex items-center gap-1">
+            <nav className="hidden xl:flex items-center gap-0.5 min-w-0">
               {topNavItems.map((item) => {
                 const active = activeTab === item.id;
                 return (
@@ -504,7 +516,7 @@ function AppContent() {
                     key={item.id}
                     onClick={() => handleNavigate(item.id)}
                     className={cn(
-                      'relative px-3.5 py-1.5 rounded-full text-[13px] font-semibold transition-colors cursor-pointer',
+                      'relative px-3 py-1.5 rounded-full text-[12.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap',
                       active
                         ? 'text-[#0A2E2E] dark:text-teal-200'
                         : 'text-[#5C625F] dark:text-[#98A29E] hover:text-[#0A2E2E] dark:hover:text-white'
@@ -523,20 +535,20 @@ function AppContent() {
               })}
             </nav>
 
-            {/* Top-Right Controls: Post Transfer, Install PWA, Cmd+K, Language, Dark Mode & Auth */}
-            <div className="flex items-center gap-2 shrink-0">
+            {/* Top-Right Controls: Post Transfer, Cmd+K, Language, Dark Mode & Account Dropdown */}
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               <button
                 onClick={() => setQuickPostOpen(true)}
-                className="hidden sm:flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-[#C85A26] hover:opacity-90 text-white text-xs font-bold shadow-sm transition-opacity cursor-pointer"
+                className="hidden sm:inline-flex items-center gap-1.5 h-9 px-3 rounded-xl bg-[#C85A26] hover:opacity-90 text-white text-xs font-bold shadow-sm transition-opacity cursor-pointer whitespace-nowrap"
               >
                 <PlusCircle size={13} />
                 <span>{t(lang, 'postTransfer')}</span>
               </button>
 
-              {installPrompt && (
+              {installPrompt && !user && (
                 <button
                   onClick={handleInstallApp}
-                  className="hidden md:flex items-center gap-1.5 h-9 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                  className="hidden 2xl:inline-flex items-center gap-1.5 h-9 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer whitespace-nowrap"
                 >
                   <Download size={13} />
                   <span>{t(lang, 'installApp')}</span>
@@ -545,19 +557,19 @@ function AppContent() {
 
               <button
                 onClick={() => setCmdkOpen(true)}
-                className="hidden md:flex items-center gap-2 h-9 px-3 rounded-xl glass-chip text-[#5C625F] dark:text-[#98A29E] hover:text-[#0A2E2E] dark:hover:text-white hover:border-[#0D6B5E]/35 transition-colors text-xs font-semibold cursor-pointer"
+                className="hidden md:inline-flex items-center justify-center gap-1.5 h-9 px-2.5 2xl:px-3 rounded-xl glass-chip text-[#5C625F] dark:text-[#98A29E] hover:text-[#0A2E2E] dark:hover:text-white hover:border-[#0D6B5E]/35 transition-colors text-xs font-semibold cursor-pointer whitespace-nowrap"
                 aria-label="Open quick search"
+                title="Quick Search (⌘K)"
               >
-                <Search size={13} />
-                <span className="hidden xl:inline">Search</span>
-                <span className="inline-flex items-center gap-0.5 font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#0A2E2E]/6 dark:bg-white/10">
+                <Search size={14} />
+                <span className="hidden 2xl:inline-flex items-center gap-0.5 font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#0A2E2E]/6 dark:bg-white/10">
                   <CommandIcon size={9} />K
                 </span>
               </button>
 
               <button
                 onClick={() => setLang((l) => (l === 'en' ? 'hi' : 'en'))}
-                className="h-9 px-2.5 rounded-xl glass-chip text-[#141C1B] dark:text-[#F4F1EA] hover:bg-white transition-colors text-xs font-mono font-semibold flex items-center gap-1 cursor-pointer"
+                className="h-9 px-2.5 rounded-xl glass-chip text-[#141C1B] dark:text-[#F4F1EA] hover:bg-white transition-colors text-xs font-mono font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap"
                 aria-label="Toggle language"
               >
                 <Languages size={13} />
@@ -566,17 +578,17 @@ function AppContent() {
 
               <button
                 onClick={() => setDarkMode((d) => !d)}
-                className="w-9 h-9 rounded-xl glass-chip flex items-center justify-center text-[#0A2E2E] dark:text-amber-400 hover:bg-white transition-colors cursor-pointer"
+                className="w-9 h-9 rounded-xl glass-chip flex items-center justify-center text-[#0A2E2E] dark:text-amber-400 hover:bg-white transition-colors cursor-pointer shrink-0"
                 aria-label="Toggle dark mode"
               >
                 {darkMode ? <Sun size={15} /> : <Moon size={15} />}
               </button>
 
               {!user ? (
-                <div className="flex items-center gap-2 pl-1">
+                <div className="flex items-center gap-1.5 pl-0.5">
                   <button
                     onClick={() => openAuth('login')}
-                    className="h-9 px-3.5 rounded-xl glass-chip text-[#0A2E2E] dark:text-[#F4F1EA] text-xs font-semibold flex items-center gap-1.5 hover:bg-white transition-colors cursor-pointer"
+                    className="h-9 px-3 rounded-xl glass-chip text-[#0A2E2E] dark:text-[#F4F1EA] text-xs font-semibold flex items-center gap-1.5 hover:bg-white transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <LogIn size={13} /> <span>{lang === 'hi' ? 'लॉगिन' : 'Sign In'}</span>
                   </button>
@@ -585,35 +597,140 @@ function AppContent() {
                     whileTap={{ scale: 0.97 }}
                     transition={{ type: 'spring', stiffness: 420, damping: 24 }}
                     onClick={() => openAuth('register')}
-                    className="btn-shimmer h-9 px-4 rounded-xl bg-[#0A2E2E] hover:bg-[#072222] dark:bg-teal-500 dark:hover:bg-teal-400 text-[#FBF8F3] dark:text-[#061D1D] text-xs font-bold flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
+                    className="btn-shimmer h-9 px-3.5 rounded-xl bg-[#0A2E2E] hover:bg-[#072222] dark:bg-teal-500 dark:hover:bg-teal-400 text-[#FBF8F3] dark:text-[#061D1D] text-xs font-bold flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <span>{lang === 'hi' ? 'पंजीकरण' : 'Register'}</span>
                   </motion.button>
                 </div>
               ) : (
-                <div className="flex items-center gap-2 pl-1">
+                <div className="flex items-center gap-1.5 pl-0.5">
                   <NotificationsCenter />
-                  <button
-                    onClick={() => handleNavigate('dashboard')}
-                    className="hidden md:flex items-center gap-1.5 h-9 px-3 rounded-xl glass-chip text-[#0A2E2E] dark:text-[#F4F1EA] text-xs font-semibold cursor-pointer hover:bg-white"
-                  >
-                    Dashboard
-                  </button>
-                  {user.role === 'admin' && (
+                  <div className="relative" ref={accountMenuRef}>
                     <button
-                      onClick={() => handleNavigate('admin')}
-                      className="hidden md:flex items-center gap-1.5 h-9 px-3 rounded-xl bg-[#0A2E2E] text-[#FBF8F3] text-xs font-semibold cursor-pointer hover:bg-[#072222]"
+                      type="button"
+                      onClick={() => setAccountMenuOpen((o) => !o)}
+                      className="h-9 pl-1.5 pr-2.5 rounded-xl glass-chip flex items-center gap-2 hover:bg-white dark:hover:bg-white/10 transition-colors cursor-pointer whitespace-nowrap"
+                      aria-label="Open account menu"
+                      aria-expanded={accountMenuOpen}
                     >
-                      <Shield size={13} /> Admin
+                      <span className="relative w-6 h-6 rounded-lg bg-[#0A2E2E] dark:bg-teal-500 flex items-center justify-center text-[#FBF8F3] dark:text-[#061D1D] text-[10px] font-extrabold shrink-0">
+                        {(user.name || 'U').substring(0, 2).toUpperCase()}
+                        {user.role === 'admin' && (
+                          <span className="absolute -bottom-1 -right-1 w-3.5 h-3.5 rounded-full bg-emerald-600 border border-white dark:border-[#0A2E2E] flex items-center justify-center">
+                            <Shield size={8} className="text-white" />
+                          </span>
+                        )}
+                      </span>
+                      <span className="hidden sm:inline text-xs font-bold text-[#0A2E2E] dark:text-[#F4F1EA] max-w-[96px] truncate">
+                        {(user.name || 'Account').split(' ')[0]}
+                      </span>
+                      <ChevronDown
+                        size={13}
+                        className={cn(
+                          'text-[#5C625F] dark:text-[#98A29E] transition-transform shrink-0',
+                          accountMenuOpen && 'rotate-180'
+                        )}
+                      />
                     </button>
-                  )}
-                  <button
-                    onClick={() => handleNavigate('profile')}
-                    className="w-9 h-9 rounded-xl bg-[#0A2E2E] dark:bg-teal-500 flex items-center justify-center text-[#FBF8F3] dark:text-[#061D1D] text-xs font-bold cursor-pointer shadow-sm"
-                    title={`${user.name} (${user.hrmsId})`}
-                  >
-                    {(user.name || 'U').substring(0, 2).toUpperCase()}
-                  </button>
+
+                    <AnimatePresence>
+                      {accountMenuOpen && (
+                        <motion.div
+                          initial={{ opacity: 0, y: 6, scale: 0.97 }}
+                          animate={{ opacity: 1, y: 0, scale: 1 }}
+                          exit={{ opacity: 0, y: 4, scale: 0.97 }}
+                          transition={{ duration: 0.14 }}
+                          className="absolute right-0 top-12 w-60 rounded-2xl bg-white dark:bg-[#101818] border border-[#0A2E2E]/15 dark:border-white/10 shadow-2xl p-2 z-50"
+                        >
+                          <div className="px-3 py-2.5 border-b border-slate-100 dark:border-white/10 mb-1">
+                            <div className="text-xs font-extrabold text-[#0A2E2E] dark:text-white truncate">
+                              {user.name}
+                            </div>
+                            <div className="flex items-center gap-1.5 mt-0.5">
+                              <span className="font-mono text-[10px] font-semibold text-[#5C625F] dark:text-[#98A29E]">
+                                {user.hrmsId}
+                              </span>
+                              <span
+                                className={cn(
+                                  'px-1.5 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wide',
+                                  user.role === 'admin'
+                                    ? 'bg-[#0A2E2E] text-emerald-300 dark:bg-teal-500/20'
+                                    : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                )}
+                              >
+                                {user.role === 'admin' ? 'Admin' : 'Verified'}
+                              </span>
+                            </div>
+                          </div>
+
+                          {[
+                            { id: 'dashboard', label: lang === 'hi' ? 'मेरा डैशबोर्ड' : 'My Dashboard', icon: Home },
+                            ...(user.role === 'admin'
+                              ? [
+                                  {
+                                    id: 'admin',
+                                    label: lang === 'hi' ? 'एडमिन कंसोल' : 'Admin Console',
+                                    icon: Shield,
+                                    highlight: true,
+                                  },
+                                ]
+                              : []),
+                            { id: 'profile', label: lang === 'hi' ? 'प्रोफ़ाइल व स्टेटस' : 'My Profile & Status', icon: UserCircle },
+                            { id: 'chats', label: lang === 'hi' ? 'संदेश व अनुरोध' : 'Messages & Requests', icon: MessageSquare },
+                            { id: 'saved', label: lang === 'hi' ? 'सहेजे गए मिलान' : 'Saved Matches', icon: Bookmark },
+                          ].map((item) => {
+                            const Icon = item.icon;
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                onClick={() => {
+                                  setAccountMenuOpen(false);
+                                  handleNavigate(item.id);
+                                }}
+                                className={cn(
+                                  'w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer text-left',
+                                  (item as any).highlight
+                                    ? 'bg-[#0A2E2E]/8 text-[#0A2E2E] dark:bg-teal-500/15 dark:text-teal-200 hover:bg-[#0A2E2E] hover:text-white'
+                                    : 'text-[#1D2B2A] dark:text-slate-200 hover:bg-[#F3EFE7] dark:hover:bg-white/10'
+                                )}
+                              >
+                                <Icon size={14} />
+                                <span>{item.label}</span>
+                              </button>
+                            );
+                          })}
+
+                          {installPrompt && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAccountMenuOpen(false);
+                                handleInstallApp();
+                              }}
+                              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition-colors cursor-pointer text-left"
+                            >
+                              <Download size={14} />
+                              <span>{t(lang, 'installApp')}</span>
+                            </button>
+                          )}
+
+                          <div className="my-1 border-t border-slate-100 dark:border-white/10" />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAccountMenuOpen(false);
+                              logout();
+                            }}
+                            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer text-left"
+                          >
+                            <LogOut size={14} />
+                            <span>{lang === 'hi' ? 'लॉग आउट' : 'Sign Out'}</span>
+                          </button>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
                 </div>
               )}
             </div>

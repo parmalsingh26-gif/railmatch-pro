@@ -1,5 +1,5 @@
-const CACHE_NAME = 'irmutual-v1';
-const STATIC_ASSETS = ['/', '/favicon.svg', '/manifest.webmanifest', '/og-banner.svg'];
+const CACHE_NAME = 'irmutual-v2';
+const STATIC_ASSETS = ['/favicon.svg', '/manifest.webmanifest', '/og-banner.svg'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -22,7 +22,16 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/sitemap') || url.pathname.startsWith('/robots')) {
+
+  // Never cache API calls, sitemaps, robots, or HTML navigation pages (prevents stale JS/CSS hash errors)
+  const accept = request.headers.get('accept') || '';
+  if (
+    request.mode === 'navigate' ||
+    accept.includes('text/html') ||
+    url.pathname.startsWith('/api/') ||
+    url.pathname.startsWith('/sitemap') ||
+    url.pathname.startsWith('/robots')
+  ) {
     return;
   }
 
@@ -30,17 +39,17 @@ self.addEventListener('fetch', (event) => {
     fetch(request)
       .then((response) => {
         if (response && response.status === 200 && response.type === 'basic') {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {});
+          const ct = response.headers.get('content-type') || '';
+          if (!ct.includes('text/html')) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {});
+          }
         }
         return response;
       })
       .catch(async () => {
         const cached = await caches.match(request);
         if (cached) return cached;
-        if (request.mode === 'navigate') {
-          return caches.match('/');
-        }
         return new Response('Offline', { status: 503, statusText: 'Offline' });
       })
   );

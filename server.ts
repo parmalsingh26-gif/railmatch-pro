@@ -263,9 +263,39 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const rawHtml = fs.existsSync(indexPath) ? fs.readFileSync(indexPath, 'utf-8') : '';
     app.use(express.static(distPath, { maxAge: '7d', index: false }));
+
+    // Never serve index.html for missing static assets (prevents strict MIME errors on stale hashes)
+    app.use((req, res, next) => {
+      if (
+        req.path.startsWith('/assets/') ||
+        /\.(?:js|mjs|css|map|svg|png|jpg|jpeg|webp|gif|ico|woff2?|ttf|eot|webmanifest|json|xml|txt)$/i.test(req.path)
+      ) {
+        return res.status(404).type('text/plain').send('Asset not found');
+      }
+      return next();
+    });
+
+    // Re-read index.html automatically if dist/index.html changes on disk
+    let cachedIndex = { mtimeMs: 0, html: '' };
+    const getIndexHtml = () => {
+      try {
+        const stat = fs.statSync(indexPath);
+        if (stat.mtimeMs !== cachedIndex.mtimeMs || !cachedIndex.html) {
+          cachedIndex = {
+            mtimeMs: stat.mtimeMs,
+            html: fs.readFileSync(indexPath, 'utf-8'),
+          };
+        }
+        return cachedIndex.html;
+      } catch {
+        return '';
+      }
+    };
+
     app.get('*', async (_req, res) => {
+      const rawHtml = getIndexHtml();
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       if (!rawHtml) return res.sendFile(indexPath);
       const cfg = await getSiteConfig();
       const verifyCode = (ENV.GOOGLE_SITE_VERIFICATION || cfg.googleSiteVerification || '').trim();
