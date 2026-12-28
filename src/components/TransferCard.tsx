@@ -10,6 +10,8 @@ import {
   TrainFront,
   Share2,
   Flag,
+  FileCheck2,
+  Link2,
 } from 'lucide-react';
 import { RAILWAY_ZONES } from '../data/railwayMasterData';
 import { SpotlightCard } from './ui/SpotlightCard';
@@ -180,6 +182,8 @@ export const TransferCard: React.FC<{
   onViewRules?: () => void;
   onSharePoster?: (item: TransferCardData) => void;
   onReport?: (item: TransferCardData) => void;
+  onDraftAnnexure?: (item: TransferCardData) => void;
+  onCopyLink?: (item: TransferCardData) => void;
 }> = React.memo(({
   item,
   variant = 'card',
@@ -192,6 +196,8 @@ export const TransferCard: React.FC<{
   onViewRules,
   onSharePoster,
   onReport,
+  onDraftAnnexure,
+  onCopyLink,
 }) => {
   const fromZoneCode = getZoneCode(item.zone);
   const fromBigCode = getStationCode(item.station, item.division, item.zone);
@@ -492,6 +498,28 @@ export const TransferCard: React.FC<{
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+            {onDraftAnnexure && (
+              <button
+                type="button"
+                onClick={() => onDraftAnnexure(item)}
+                className="glass-chip p-1.5 rounded-xl text-[#C85A26] hover:bg-orange-50 transition-colors cursor-pointer"
+                title="Draft Joint Annexure-A PDF with this partner"
+                aria-label="Draft Annexure-A PDF"
+              >
+                <FileCheck2 size={14} />
+              </button>
+            )}
+            {onCopyLink && (
+              <button
+                type="button"
+                onClick={() => onCopyLink(item)}
+                className="glass-chip p-1.5 rounded-xl text-[#0D6B5E] dark:text-teal-300 hover:bg-emerald-50 transition-colors cursor-pointer"
+                title="Copy direct share link"
+                aria-label="Copy listing link"
+              >
+                <Link2 size={14} />
+              </button>
+            )}
             {onSharePoster && (
               <button
                 type="button"

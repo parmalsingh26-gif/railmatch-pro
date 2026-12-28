@@ -30,7 +30,9 @@ import {
   PlusCircle,
   Download,
   ChevronDown,
+  Calculator,
 } from 'lucide-react';
+import type { TransferCardData } from './components/TransferCard';
 import ExploreHome from './components/ExploreHome';
 import NotificationsCenter from './components/NotificationsCenter';
 import AIChatbot from './components/AIChatbot';
@@ -63,6 +65,8 @@ const FormsProformaStudio = lazy(() => import('./components/FormsProformaStudio'
 const AdminPanel = lazy(() => import('./components/AdminPanel'));
 const ArchitectureDocs = lazy(() => import('./components/ArchitectureDocs'));
 const LegalPages = lazy(() => import('./components/LegalPages'));
+const SeniorityPayCalculator = lazy(() => import('./components/SeniorityPayCalculator'));
+const ListingDetailView = lazy(() => import('./components/ListingDetailView'));
 
 function resolveSeoPath(pathname: string): {
   tab: string;
@@ -123,6 +127,8 @@ function AppContent() {
   const accountMenuRef = useRef<HTMLDivElement>(null);
   const [cmdkOpen, setCmdkOpen] = useState(false);
   const [quickPostOpen, setQuickPostOpen] = useState(false);
+  const [prefillPartner, setPrefillPartner] = useState<TransferCardData | null>(null);
+  const [activeListingId, setActiveListingId] = useState<string | null>(null);
   const [installPrompt, setInstallPrompt] = useState<any>(null);
   const [pendingSearch, setPendingSearch] = useState<{ query: string; nonce: number } | null>(null);
   const [scrolled, setScrolled] = useState(false);
@@ -227,10 +233,24 @@ function AppContent() {
   }, []);
 
   // Parse clean SEO URLs on initial load & browser back/forward
+  const handleDraftAnnexure = (item: TransferCardData) => {
+    setPrefillPartner(item);
+    handleNavigate('forms');
+    toast.success(`Partner ${item.name} pre-filled into Joint Annexure-A!`);
+  };
+
   useEffect(() => {
     const applyLocation = () => {
       const urlParams = new URLSearchParams(window.location.search);
       const qParam = urlParams.get('q');
+      const mList = window.location.pathname.match(/^\/listing\/([a-f0-9]{24})\/?$/i);
+      if (mList) {
+        setActiveListingId(mList[1]);
+        setActiveTab('listing');
+        updateSeoHead('Mutual Transfer Listing | IRMutual', undefined, window.location.pathname);
+        return;
+      }
+      setActiveListingId(null);
       const resolved = resolveSeoPath(window.location.pathname);
       if (resolved) {
         setActiveTab(resolved.tab);
@@ -320,6 +340,7 @@ function AppContent() {
     { id: 'matchmaker', label: lang === 'hi' ? 'पारस्परिक मिलान' : 'Mutual Matches', icon: Users },
     { id: 'heatmap', label: lang === 'hi' ? 'ज़ोन विश्लेषण' : 'Zone Analytics', icon: BarChart3 },
     { id: 'forms', label: lang === 'hi' ? 'आवेदन व प्रपत्र (PDF)' : 'Forms & Proformas (PDF)', icon: FileCheck2 },
+    { id: 'calculator', label: lang === 'hi' ? 'वरिष्ठता व वेतन कैलकुलेटर' : 'Seniority & Pay Calc', icon: Calculator },
     { id: 'rules', label: lang === 'hi' ? 'पात्रता जांच' : 'Eligibility Checker', icon: ShieldCheck },
     { id: 'guide', label: lang === 'hi' ? 'नियम मार्गदर्शिका' : 'Rule Guide (IREM)', icon: BookOpen },
     ...(user
@@ -808,6 +829,7 @@ function AppContent() {
                       onOpenCommand={() => setCmdkOpen(true)}
                       onOpenQuickPost={() => setQuickPostOpen(true)}
                       onSaveAlert={handleSaveAlert}
+                      onDraftAnnexure={handleDraftAnnexure}
                       onSeoLink={handleSeoLink}
                       externalQuery={pendingSearch}
                       quickSuggestions={siteConfig?.quickSuggestions}
@@ -831,7 +853,24 @@ function AppContent() {
                     {activeTab === 'heatmap' && (
                       <ZoneDemandHeatmap onExploreQuery={(q) => handleCommandSearch(q)} />
                     )}
-                    {activeTab === 'forms' && <FormsProformaStudio />}
+                    {activeTab === 'forms' && (
+                      <FormsProformaStudio
+                        prefillPartner={prefillPartner}
+                        onClearPrefill={() => setPrefillPartner(null)}
+                      />
+                    )}
+                    {activeTab === 'calculator' && (
+                      <SeniorityPayCalculator onNavigate={handleNavigate} />
+                    )}
+                    {activeTab === 'listing' && activeListingId && (
+                      <ListingDetailView
+                        listingId={activeListingId}
+                        onBack={() => handleNavigate('explore')}
+                        onRequireAuth={openAuth}
+                        onDraftAnnexure={handleDraftAnnexure}
+                        onExploreRoute={(q) => handleCommandSearch(q)}
+                      />
+                    )}
                     {activeTab === 'rules' && <AdvancedRuleChecker />}
                     {activeTab === 'guide' && <RailwayRuleGuide />}
                     {activeTab === 'admin' && <AdminPanel />}
@@ -875,6 +914,7 @@ function AppContent() {
                   { label: '2-Way & 3-Way Matches', href: '/matches', tab: 'matchmaker' },
                   { label: 'Live Zone Analytics', href: '/zone-analytics', tab: 'heatmap' },
                   { label: 'Forms & Annexure-A PDF', href: '/forms-proforma', tab: 'forms' },
+                  { label: 'Seniority & Pay Calculator', href: '/calculator', tab: 'calculator' },
                   { label: 'IREM Para 226 Rules', href: '/irem-rules', tab: 'guide' },
                   { label: 'Eligibility Checker', href: '/eligibility-checker', tab: 'rules' },
                 ].map((link) => (

@@ -742,6 +742,102 @@ const quickPostLimiter = rateLimit({
   validate: { xForwardedForHeader: false, default: true },
 });
 
+// GET /api/community/listing/:id — Public/authenticated single shareable listing detail (/listing/:id)
+router.get('/listing/:id', optionalAuth, requireDb, async (req: AuthRequest, res: Response, next: any) => {
+  try {
+    const id = String(req.params.id || '').trim();
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(400).json({ message: 'Invalid listing ID.' });
+    }
+
+    const siteCfg = await getSiteConfig();
+    const maskContact = !req.user && siteCfg.maskGuestContacts;
+
+    const cp = await CommunityPost.findOne({ _id: id, isActive: true }).lean();
+    if (cp) {
+      const mobile = cp.contactMobile
+        ? maskContact
+          ? maskPhoneNumber(cp.contactMobile)
+          : cp.contactMobile
+        : undefined;
+      const routeQuery = [
+        cp.division && cp.division !== 'Unspecified' ? cp.division : cp.zone,
+        (cp.wantedDivisions?.[0] || cp.wantedZones?.[0]) ? 'to' : '',
+        cp.wantedDivisions?.[0] || cp.wantedZones?.[0] || '',
+        cp.post && cp.post !== 'Unspecified' ? cp.post : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      return res.json({
+        listing: {
+          id: String(cp._id),
+          listingType: 'pool',
+          badgeLabel: 'Active',
+          name: sanitizeEmployeeDisplayName(cp.senderName),
+          hrmsId: cp.hrmsId,
+          zone: cp.zone,
+          division: cp.division,
+          station: cp.station,
+          department: cp.department,
+          post: cp.post,
+          gradePay: cp.gradePay,
+          category: cp.category,
+          wantedZones: cp.wantedZones || [],
+          wantedDivisions: cp.wantedDivisions || [],
+          contactMobile: mobile,
+          phoneLocked: Boolean(maskContact && cp.contactMobile),
+          isVerified: false,
+          updatedAt: cp.updatedAt ? new Date(cp.updatedAt).toISOString() : undefined,
+        },
+        routeQuery,
+      });
+    }
+
+    const tr: any = await TransferRequest.findOne({ _id: id, isActive: true })
+      .populate('userId', 'name hrmsId mobile isVerified')
+      .lean();
+    if (!tr || !tr.userId) {
+      return res.status(404).json({ message: 'Listing not found or no longer active.' });
+    }
+
+    const u = tr.userId;
+    const routeQuery = [
+      tr.division && tr.division !== 'Unspecified' ? tr.division : tr.zone,
+      (tr.wantedDivisions?.[0] || tr.wantedZones?.[0]) ? 'to' : '',
+      tr.wantedDivisions?.[0] || tr.wantedZones?.[0] || '',
+      tr.post && tr.post !== 'Unspecified' ? tr.post : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    return res.json({
+      listing: {
+        id: String(tr._id),
+        listingType: 'hrms',
+        badgeLabel: u.isVerified ? 'Verified' : 'Active',
+        name: u.name,
+        hrmsId: u.hrmsId,
+        zone: tr.zone,
+        division: tr.division,
+        station: tr.station,
+        department: tr.department,
+        post: tr.post,
+        gradePay: tr.gradePay,
+        category: tr.category,
+        wantedZones: tr.wantedZones || [],
+        wantedDivisions: tr.wantedDivisions || [],
+        contactMobile: u.mobile ? (maskContact ? maskPhoneNumber(u.mobile) : u.mobile) : undefined,
+        phoneLocked: Boolean(maskContact && u.mobile),
+        isVerified: Boolean(u.isVerified),
+        updatedAt: tr.updatedAt ? new Date(tr.updatedAt).toISOString() : undefined,
+      },
+      routeQuery,
+    });
+  } catch (err: any) {
+    next(err);
+  }
+});
+
 // POST /api/community/parse-bio — Public 10-second smart bio-data parser + instant match preview
 router.post('/parse-bio', parseBioLimiter, async (req: Request, res: Response) => {
   const text = String(req.body?.text || '').trim().slice(0, 2500);

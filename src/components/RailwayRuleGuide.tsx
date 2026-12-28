@@ -1,5 +1,20 @@
-import React, { useState } from 'react';
-import { BookOpen, FileText, AlertTriangle, Scale, CheckCircle2, ChevronRight, ChevronDown, HeartPulse, ShieldAlert } from 'lucide-react';
+import React, { useState, useMemo } from 'react';
+import { BookOpen, FileText, AlertTriangle, Scale, CheckCircle2, ChevronRight, ChevronDown, HeartPulse, ShieldAlert, Search } from 'lucide-react';
+
+const RBE_CIRCULARS_VAULT = [
+  { code: 'IREC Vol-I Rule 230', subject: 'Mutual exchange transfer rules & equal-grade condition', tag: 'Core Rule' },
+  { code: 'IREM Vol-I Para 226', subject: 'Transfer of railway servants at own request / mutual basis', tag: 'Core Rule' },
+  { code: 'IREM Vol-I Para 310', subject: 'Bottom seniority placement (senior takes junior seniority)', tag: 'Seniority' },
+  { code: 'RBE 131/2017', subject: 'Comprehensive mutual transfer guidelines & SC/ST roster rule', tag: 'Roster' },
+  { code: 'RBE 22/2018', subject: 'Clarification on reservation roster & own-merit UR exchange', tag: 'Roster' },
+  { code: 'RBE 08/2019', subject: 'Strict ban on backtracking / withdrawal after transfer order issue', tag: 'Mandatory' },
+  { code: 'RBE 134/2007', subject: 'Promotee reversion consent when exchanging with Direct Recruit', tag: 'Reversion' },
+  { code: 'RBE 107/2007', subject: 'Acceptance of bottom grade & pay fixation rules on reversion', tag: 'Reversion' },
+  { code: 'RBE 21/2014', subject: 'Qualification check (ITI/Diploma) for mutual transfer in tech posts', tag: 'Qualification' },
+  { code: 'RBE 203/2019', subject: 'Time-bound processing & Own-Request transfer priority on HRMS', tag: 'HRMS' },
+  { code: 'RBE 23/2010', subject: 'Posting of husband and wife at the same station (Spouse Ground)', tag: 'Priority' },
+  { code: 'RBE 10/2018', subject: 'Minimum service rule (5 years) for Sports & Cultural Quota staff', tag: 'Quota' },
+];
 
 const rules = [
   {
@@ -67,6 +82,18 @@ const rules = [
 export default function RailwayRuleGuide() {
   const [expandedId, setExpandedId] = useState<string | null>('seniority');
   const [lang, setLang] = useState<'both' | 'en' | 'hi'>('both');
+  const [rbeQuery, setRbeQuery] = useState('');
+
+  const filteredCirculars = useMemo(() => {
+    const q = rbeQuery.trim().toLowerCase();
+    if (!q) return RBE_CIRCULARS_VAULT;
+    return RBE_CIRCULARS_VAULT.filter(
+      (c) =>
+        c.code.toLowerCase().includes(q) ||
+        c.subject.toLowerCase().includes(q) ||
+        c.tag.toLowerCase().includes(q)
+    );
+  }, [rbeQuery]);
 
   return (
     <div className="max-w-4xl mx-auto space-y-6">
@@ -128,19 +155,56 @@ export default function RailwayRuleGuide() {
         ))}
       </div>
 
-      <div className="bg-gradient-to-br from-slate-900 to-slate-800 rounded-3xl p-6 sm:p-8 shadow-xl text-white">
-        <h2 className="text-xl font-black mb-5">Official HRMS Mutual Transfer Workflow</h2>
-        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="bg-gradient-to-br from-[#072222] via-[#0A2E2E] to-[#0D4F47] rounded-3xl p-6 sm:p-8 shadow-xl text-white space-y-5">
+        <div>
+          <h2 className="text-xl font-black">8-Step Official HRMS Mutual Transfer Filing Guide</h2>
+          <p className="text-xs text-[#CBE0DC] mt-1">Follow this exact sequence on <code>hrms.indianrail.gov.in</code> to avoid objections in DRM(P) office</p>
+        </div>
+        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
           {[
-            { step: 1, title: 'Find & Verify Match', desc: 'Match via IRMutual & verify IREM eligibility.' },
-            { step: 2, title: 'Submit on HRMS', desc: 'Both employees submit mutual request + declarations.' },
-            { step: 3, title: 'Division NOC', desc: 'DRM / Personnel Branch checks roster, vigilance & quarters.' },
-            { step: 4, title: 'Transfer Order', desc: 'Accepting unit approves; relieving order issued.' },
+            { step: 1, title: 'Find & Verify Partner', desc: 'Confirm dept, Pay Level, roster & medical compatibility on IRMutual.' },
+            { step: 2, title: 'Prepare File Pack', desc: 'Print Joint Annexure-A, Affidavit & Vigilance/APAR cert from Forms Studio.' },
+            { step: 3, title: 'Apply on HRMS ESS', desc: 'Login hrms.indianrail.gov.in → ESS → Mutual Transfer → Enter partner HRMS ID.' },
+            { step: 4, title: 'Supervisor Forward', desc: 'SSE / SS / CLI verifies service record & forwards to Branch Officer.' },
+            { step: 5, title: 'Branch Officer OK', desc: 'DME / DEN / DOM approves spareability & forwards to Sr. DPO.' },
+            { step: 6, title: 'Both DRM(P) NOCs', desc: 'Parent & Accepting divisions verify D&AR/Vigilance & exchange NOC.' },
+            { step: 7, title: 'Relieving & LPC', desc: 'Vacate quarter, surrender ID/Pass, collect LPC & Relieving Order.' },
+            { step: 8, title: 'Joining Report', desc: 'Report to new division with Relieving Order, LPC & Joining Report PDF.' },
           ].map((s) => (
             <div key={s.step} className="bg-white/10 border border-white/10 rounded-2xl p-4">
-              <div className="w-8 h-8 rounded-full bg-blue-500 text-white font-black text-sm flex items-center justify-center mb-3">{s.step}</div>
-              <div className="font-bold text-sm mb-1">{s.title}</div>
-              <p className="text-xs text-slate-300">{s.desc}</p>
+              <div className="w-7 h-7 rounded-full bg-emerald-400 text-[#061D1D] font-black text-xs flex items-center justify-center mb-2.5">{s.step}</div>
+              <div className="font-bold text-xs mb-1">{s.title}</div>
+              <p className="text-[11px] text-[#D4E3DF] leading-relaxed">{s.desc}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Searchable RBE Circulars Vault */}
+      <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 space-y-4 shadow-sm">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-black text-slate-800 dark:text-white">Searchable RBE Circulars &amp; Code Vault</h2>
+            <p className="text-xs text-slate-500">Quick official reference citations for mutual transfer files</p>
+          </div>
+          <div className="relative w-full sm:w-64">
+            <Search size={14} className="absolute left-3 top-2.5 text-slate-400" />
+            <input
+              value={rbeQuery}
+              onChange={(e) => setRbeQuery(e.target.value)}
+              placeholder="Search RBE, roster, reversion..."
+              className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs outline-none"
+            />
+          </div>
+        </div>
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+          {filteredCirculars.map((c) => (
+            <div key={c.code} className="rounded-xl bg-[#FBF8F3] dark:bg-slate-800/60 border border-[#0A2E2E]/10 dark:border-slate-700 p-3 space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-xs font-extrabold text-[#0A2E2E] dark:text-teal-300">{c.code}</span>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#E4F2ED] text-[#0D6B5E] dark:bg-teal-950 dark:text-teal-300">{c.tag}</span>
+              </div>
+              <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-snug">{c.subject}</p>
             </div>
           ))}
         </div>

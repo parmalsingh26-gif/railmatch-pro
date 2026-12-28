@@ -67,6 +67,7 @@ export default function ExploreHome({
   onOpenCommand,
   onOpenQuickPost,
   onSaveAlert,
+  onDraftAnnexure,
   onSeoLink,
   externalQuery,
   quickSuggestions,
@@ -78,6 +79,7 @@ export default function ExploreHome({
   onOpenCommand?: () => void;
   onOpenQuickPost?: () => void;
   onSaveAlert?: (query: string) => void;
+  onDraftAnnexure?: (item: TransferCardData) => void;
   onSeoLink?: (path: string, query: string, title?: string) => void;
   externalQuery?: { query: string; nonce: number } | null;
   quickSuggestions?: string[];
@@ -259,6 +261,12 @@ export default function ExploreHome({
   const handleHubOrMarqueeSelect = (query: string, label?: string) => {
     runSmartSearch(query, { direction: 'any', scroll: true });
     toast.success(`Showing transfers around ${label || query}`);
+  };
+
+  const handleCopyListingLink = (item: TransferCardData) => {
+    const url = `${window.location.origin}/listing/${item.id}`;
+    navigator.clipboard.writeText(url).catch(() => {});
+    toast.success('Direct share link copied! Share in any railway group.');
   };
 
   const handleSharePoster = async (item: TransferCardData) => {
@@ -1213,6 +1221,8 @@ export default function ExploreHome({
                     onConnect={() => handleConnectHrms(item)}
                     onSharePoster={handleSharePoster}
                     onReport={handleReportListing}
+                    onDraftAnnexure={onDraftAnnexure}
+                    onCopyLink={handleCopyListingLink}
                   />
                 ))}
               </div>
@@ -1294,6 +1304,8 @@ export default function ExploreHome({
                       onConnect={() => handleConnectHrms(item)}
                       onSharePoster={handleSharePoster}
                       onReport={handleReportListing}
+                      onDraftAnnexure={onDraftAnnexure}
+                      onCopyLink={handleCopyListingLink}
                     />
                   ))}
                 </div>

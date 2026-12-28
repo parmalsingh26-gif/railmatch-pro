@@ -174,6 +174,7 @@ export const STATIC_SEO_PATHS: Array<{ path: string; priority: string; changefre
   { path: '/forms-proforma', priority: '0.9', changefreq: 'weekly', tab: 'forms' },
   { path: '/irem-rules', priority: '0.8', changefreq: 'monthly', tab: 'guide' },
   { path: '/eligibility-checker', priority: '0.8', changefreq: 'monthly', tab: 'rules' },
+  { path: '/calculator', priority: '0.85', changefreq: 'monthly', tab: 'calculator' },
   { path: '/about', priority: '0.7', changefreq: 'monthly', tab: 'about' },
   { path: '/privacy-policy', priority: '0.5', changefreq: 'monthly', tab: 'privacy' },
   { path: '/terms', priority: '0.5', changefreq: 'monthly', tab: 'terms' },
@@ -216,6 +217,11 @@ export const STATIC_SEO_META: Record<string, { title: string; h1: string; descri
     title: 'Mutual Transfer Eligibility Checker (Para 226) | IRMutual',
     h1: 'Indian Railways Mutual Transfer Eligibility Checker',
     description: 'Check your mutual transfer eligibility instantly across department, grade pay, reservation roster, medical category & probation rules.',
+  },
+  calculator: {
+    title: 'Railway Seniority & 7th CPC Pay Calculator | IRMutual',
+    h1: 'Indian Railways Mutual Transfer Seniority, Roster & 7th CPC Pay Calculator',
+    description: 'Calculate Para 310 bottom seniority placement, RBE 131/2017 roster compatibility, medical fitness & FR 15(a) reversion pay protection free.',
   },
   about: {
     title: 'About IRMutual — Indian Railways Mutual Transfer Portal',
@@ -418,6 +424,25 @@ export function resolveSeoMetadataForPath(pathname: string): ResolvedSeoMeta {
         ],
       };
     }
+  }
+
+  const mListing = clean.match(/^\/listing\/([a-f0-9]{24})$/i);
+  if (mListing) {
+    return {
+      tab: 'listing',
+      title: 'Mutual Transfer Listing | IRMutual',
+      h1: 'Indian Railways Mutual Transfer Listing',
+      description: 'View this mutual transfer request, explore direct & 3-way chain matches, and draft your Joint Annexure-A PDF proforma free on IRMutual.',
+      canonicalPath: clean,
+      isKnown: true,
+      kind: 'static',
+      entityLabel: mListing[1],
+      breadcrumbs: [
+        { name: 'Home', path: '/' },
+        { name: 'Directory', path: '/directory' },
+        { name: 'Listing', path: clean },
+      ],
+    };
   }
 
   return {
