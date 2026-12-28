@@ -181,72 +181,145 @@ export const STATIC_SEO_PATHS: Array<{ path: string; priority: string; changefre
   { path: '/contact', priority: '0.7', changefreq: 'monthly', tab: 'contact' },
 ];
 
-export const STATIC_SEO_META: Record<string, { title: string; description: string }> = {
+export const STATIC_SEO_META: Record<string, { title: string; h1: string; description: string }> = {
   explore: {
-    title: 'IRMutual (irmutual.in) — Indian Railways Mutual Transfer Portal (All 18 Zones & 3-Way Chains)',
-    description: 'Find verified Indian Railways mutual transfer partners across all 18 zones & 70+ divisions. Free 2-way & 3-way chain matching, Live Voice Sahayak, IREM Para 226 eligibility check & Annexure-A PDF proformas.',
+    title: 'IRMutual — Indian Railways Mutual Transfer (All 18 Zones)',
+    h1: 'Indian Railways Mutual Transfer Portal — All 18 Zones & 3-Way Chains',
+    description: 'Find verified Indian Railways mutual transfer partners across 18 zones & 70+ divisions. Free 2-way & 3-way chains, live voice search & Annexure-A PDF forms.',
   },
   search: {
-    title: 'Transfer Directory — Search Indian Railways Mutual Transfer Listings | IRMutual',
-    description: 'Browse 3,400+ active mutual transfer requests across NWR, WR, WCR, NR, CR, ECR, ER, SR, SCR & all Indian Railways zones.',
+    title: 'Railway Mutual Transfer Directory — 3,400+ Active | IRMutual',
+    h1: 'Indian Railways Mutual Transfer Directory (All 18 Zones)',
+    description: 'Browse 3,400+ active mutual transfer requests across NWR, WR, WCR, NR, CR, ECR, ER, SR, SCR & all Indian Railways zones. Free search & 3-way chains.',
   },
   matchmaker: {
-    title: '2-Way, 3-Way & 4-Way Mutual Transfer Matches | IRMutual',
-    description: 'Automatically discover direct 1-to-1 mutual swaps and closed-loop 3-way / 4-way railway mutual transfer chains.',
+    title: '2-Way & 3-Way Mutual Transfer Chain Matches | IRMutual',
+    h1: '2-Way, 3-Way & 4-Way Mutual Transfer Chain Finder',
+    description: 'Automatically discover direct 1-to-1 mutual swaps and closed-loop 3-way & 4-way railway mutual transfer chains across all 18 zones.',
   },
   heatmap: {
-    title: 'Live Zone Demand Analytics — All 18 Indian Railways Zones | IRMutual',
-    description: 'Explore live supply vs demand across all 18 Indian Railways zones, top divisions, and busiest mutual transfer corridors.',
+    title: 'Live Railway Zone Demand Analytics — 18 Zones | IRMutual',
+    h1: 'Live Zone Demand & Supply Analytics — Indian Railways',
+    description: 'Explore live mutual transfer supply vs demand across all 18 Indian Railways zones, busiest divisions, top cadres, and popular corridors.',
   },
   forms: {
-    title: 'Mutual Transfer Annexure-A Proforma PDF & Official Forms Studio | IRMutual',
-    description: 'Generate and print 7 official Indian Railways mutual transfer A4 PDF proformas in English & Hindi including Joint Annexure-A & 3-Way Chain application.',
+    title: 'Mutual Transfer Annexure-A Proforma PDF Forms | IRMutual',
+    h1: 'Official Mutual Transfer Annexure-A Proforma & A4 PDF Forms Studio',
+    description: 'Generate and print 7 official Indian Railways mutual transfer A4 PDF proformas in English & Hindi including Joint Annexure-A & 3-Way Chain forms.',
   },
   guide: {
-    title: 'IREM Vol-I Para 226 Mutual Transfer Rules & RBE Circulars | IRMutual',
-    description: 'Complete Indian Railways mutual transfer rules: bottom seniority, SC/ST roster, reversion consent, RBE 131/2017, 08/2019 & HRMS process.',
+    title: 'IREM Para 226 Mutual Transfer Rules & RBE Guide | IRMutual',
+    h1: 'IREM Vol-I Para 226 Mutual Transfer Rules & Railway Board Circulars',
+    description: 'Complete guide to Indian Railways mutual transfer rules: bottom seniority, SC/ST roster, reversion consent, RBE 131/2017, 08/2019 & HRMS process.',
   },
   rules: {
-    title: 'Mutual Transfer Eligibility Checker (IREM Para 226) | IRMutual',
+    title: 'Mutual Transfer Eligibility Checker (Para 226) | IRMutual',
+    h1: 'Indian Railways Mutual Transfer Eligibility Checker',
     description: 'Check your mutual transfer eligibility instantly across department, grade pay, reservation roster, medical category & probation rules.',
   },
   about: {
-    title: 'About IRMutual (irmutual.in) — Independent Indian Railways Mutual Transfer Portal',
-    description: 'Learn how IRMutual helps Indian Railways employees find direct & 3-way mutual transfer partners across all 18 zones for free.',
+    title: 'About IRMutual — Indian Railways Mutual Transfer Portal',
+    h1: 'About IRMutual (irmutual.in)',
+    description: 'Learn how IRMutual helps Indian Railways employees discover direct & 3-way mutual transfer partners across all 18 zones for free with zero middlemen.',
   },
   privacy: {
     title: 'Privacy Policy — IRMutual (irmutual.in)',
-    description: 'Read how IRMutual protects employee privacy, masks guest phone numbers, encrypts live chat, and follows DPDP Act 2023 guidelines.',
+    h1: 'Privacy Policy — IRMutual (irmutual.in)',
+    description: 'Read how IRMutual protects employee privacy, masks guest phone numbers, encrypts live chat, and follows India DPDP Act 2023 guidelines.',
   },
   terms: {
     title: 'Terms of Use — IRMutual (irmutual.in)',
-    description: 'Terms and conditions for using IRMutual independent mutual transfer directory and matching tools.',
+    h1: 'Terms of Use — IRMutual (irmutual.in)',
+    description: 'Terms and conditions for using IRMutual independent mutual transfer directory, chain matching tools, and official proforma generators.',
   },
   disclaimer: {
-    title: 'Disclaimer — Independent Employee Portal | IRMutual',
+    title: 'Disclaimer — Independent Railway Portal | IRMutual',
+    h1: 'Official Disclaimer — Independent Community Portal',
     description: 'IRMutual (irmutual.in) is an independent matching portal and is not affiliated with Indian Railways, Ministry of Railways, IRCTC, or HRMS.',
   },
   contact: {
-    title: 'Contact, Support & Listing Removal Desk | IRMutual (irmutual.in)',
-    description: 'Contact IRMutual support for outdated listing takedowns, account assistance, grievance redressal, or feedback.',
+    title: 'Contact & Listing Removal Support | IRMutual',
+    h1: 'Contact, Support & Grievance Desk',
+    description: 'Contact IRMutual support for outdated listing takedowns, account recovery assistance, grievance redressal, or feedback on irmutual.in.',
   },
 };
 
-export function resolveSeoMetadataForPath(pathname: string): {
+export interface ResolvedSeoMeta {
   tab: string;
   query?: string;
   title: string;
+  h1: string;
   description: string;
   canonicalPath: string;
-} {
+  isKnown: boolean;
+  noindex?: boolean;
+  kind: 'static' | 'zone' | 'division' | 'post' | 'route' | 'legal' | 'app' | 'unknown';
+  entityLabel?: string;
+  zoneCode?: string;
+  from?: string;
+  to?: string;
+  gp?: string;
+  breadcrumbs: Array<{ name: string; path: string }>;
+}
+
+const APP_INTERNAL_ROUTES = new Set([
+  '/dashboard',
+  '/profile',
+  '/chats',
+  '/saved',
+  '/history',
+  '/suggestions',
+  '/admin',
+  '/login',
+  '/register',
+]);
+
+const LEGAL_TABS = new Set(['about', 'privacy', 'terms', 'disclaimer', 'contact']);
+
+function clampMetaTitle(raw: string): string {
+  if (raw.length <= 64) return raw;
+  return `${raw.slice(0, 61).trimEnd()}…`;
+}
+
+export function resolveSeoMetadataForPath(pathname: string): ResolvedSeoMeta {
   const clean = (pathname || '/').replace(/\/+$/, '') || '/';
+
+  if (APP_INTERNAL_ROUTES.has(clean)) {
+    const tabName = clean.slice(1);
+    return {
+      tab: tabName === 'login' || tabName === 'register' ? 'explore' : tabName,
+      title: 'Account Workspace | IRMutual',
+      h1: 'IRMutual Member Workspace',
+      description: 'Sign in to manage your Indian Railways mutual transfer profile, match alerts, saved partners, and live chat on IRMutual.',
+      canonicalPath: clean,
+      isKnown: true,
+      noindex: true,
+      kind: 'app',
+      breadcrumbs: [
+        { name: 'Home', path: '/' },
+        { name: 'Account', path: clean },
+      ],
+    };
+  }
+
   const staticHit = STATIC_SEO_PATHS.find((s) => s.path === clean);
   if (staticHit && STATIC_SEO_META[staticHit.tab]) {
+    const meta = STATIC_SEO_META[staticHit.tab];
     return {
       tab: staticHit.tab,
-      title: STATIC_SEO_META[staticHit.tab].title,
-      description: STATIC_SEO_META[staticHit.tab].description,
+      title: clampMetaTitle(meta.title),
+      h1: meta.h1,
+      description: meta.description,
       canonicalPath: staticHit.path,
+      isKnown: true,
+      kind: LEGAL_TABS.has(staticHit.tab) ? 'legal' : 'static',
+      breadcrumbs:
+        staticHit.path === '/'
+          ? [{ name: 'Home', path: '/' }]
+          : [
+              { name: 'Home', path: '/' },
+              { name: meta.h1.split('—')[0].trim(), path: staticHit.path },
+            ],
     };
   }
 
@@ -257,9 +330,19 @@ export function resolveSeoMetadataForPath(pathname: string): {
       return {
         tab: 'explore',
         query: hit.name,
-        title: `${hit.name} (${hit.code}) Mutual Transfer — Listings & 3-Way Chains | IRMutual`,
-        description: `Find active ${hit.name} (${hit.code}) mutual transfer partners, nearby divisions, 3-way chains & downloadable Annexure-A PDF proformas on IRMutual.`,
+        title: clampMetaTitle(`${hit.code} (${hit.name}) Mutual Transfer | IRMutual`),
+        h1: `${hit.name} (${hit.code}) Mutual Transfer Partners & Chains`,
+        description: `Find active ${hit.name} (${hit.code}) mutual transfer partners, nearby divisions, 3-way chain routes & Annexure-A PDF proformas free on IRMutual.`,
         canonicalPath: clean,
+        isKnown: true,
+        kind: 'zone',
+        entityLabel: hit.name,
+        zoneCode: hit.code,
+        breadcrumbs: [
+          { name: 'Home', path: '/' },
+          { name: 'Directory', path: '/directory' },
+          { name: `${hit.name} (${hit.code})`, path: clean },
+        ],
       };
     }
   }
@@ -271,9 +354,19 @@ export function resolveSeoMetadataForPath(pathname: string): {
       return {
         tab: 'explore',
         query: hit.name,
-        title: `${hit.name} Division (${hit.zoneCode}) Mutual Transfer Partners | IRMutual`,
-        description: `Search verified ${hit.name} Division mutual transfer requests, nearby divisions & 3-way transfer chains under IREM Para 226 on IRMutual.`,
+        title: clampMetaTitle(`${hit.name} Division (${hit.zoneCode}) Mutual Transfer | IRMutual`),
+        h1: `${hit.name} Division (${hit.zoneCode}) Mutual Transfer Partners`,
+        description: `Search active ${hit.name} Division (${hit.zoneCode}) mutual transfer requests, nearby divisions & 3-way transfer chains under IREM Para 226.`,
         canonicalPath: clean,
+        isKnown: true,
+        kind: 'division',
+        entityLabel: hit.name,
+        zoneCode: hit.zoneCode,
+        breadcrumbs: [
+          { name: 'Home', path: '/' },
+          { name: 'Directory', path: '/directory' },
+          { name: `${hit.name} Division`, path: clean },
+        ],
       };
     }
   }
@@ -282,12 +375,23 @@ export function resolveSeoMetadataForPath(pathname: string): {
   if (mPost) {
     const hit = SEO_POSTS.find((p) => p.slug === mPost[1]);
     if (hit) {
+      const shortName = hit.name.split('(')[0].trim();
       return {
         tab: 'explore',
         query: hit.query,
-        title: `${hit.name} Mutual Transfer (GP ₹${hit.gp}) Across All 18 Zones | IRMutual`,
-        description: `Connect with ${hit.name} mutual transfer partners (Grade Pay ₹${hit.gp}) across all 18 Indian Railways zones on IRMutual.`,
+        title: clampMetaTitle(`${shortName} Mutual Transfer (GP ₹${hit.gp}) | IRMutual`),
+        h1: `${hit.name} Mutual Transfer — Grade Pay ₹${hit.gp}`,
+        description: `Connect with ${hit.name} mutual transfer partners (Grade Pay ₹${hit.gp}) across all 18 Indian Railways zones with 2-way & 3-way chains.`,
         canonicalPath: clean,
+        isKnown: true,
+        kind: 'post',
+        entityLabel: hit.name,
+        gp: hit.gp,
+        breadcrumbs: [
+          { name: 'Home', path: '/' },
+          { name: 'Directory', path: '/directory' },
+          { name: shortName, path: clean },
+        ],
       };
     }
   }
@@ -299,17 +403,35 @@ export function resolveSeoMetadataForPath(pathname: string): {
       return {
         tab: 'explore',
         query: `${hit.from} to ${hit.to}`,
-        title: `${hit.label} — Direct & 3-Way Chain Routes | IRMutual`,
-        description: `Find direct mutual transfer swaps and 3-way closed chain routes for ${hit.from} to ${hit.to} across Indian Railways on IRMutual.`,
+        title: clampMetaTitle(`${hit.from} to ${hit.to} Mutual Transfer | IRMutual`),
+        h1: `${hit.from} to ${hit.to} Mutual Transfer — Direct & 3-Way Chains`,
+        description: `Find direct 1-to-1 mutual swaps and closed-loop 3-way chain routes between ${hit.from} and ${hit.to} across Indian Railways on IRMutual.`,
         canonicalPath: clean,
+        isKnown: true,
+        kind: 'route',
+        from: hit.from,
+        to: hit.to,
+        breadcrumbs: [
+          { name: 'Home', path: '/' },
+          { name: 'Matches', path: '/matches' },
+          { name: `${hit.from} to ${hit.to}`, path: clean },
+        ],
       };
     }
   }
 
   return {
     tab: 'explore',
-    title: STATIC_SEO_META.explore.title,
-    description: STATIC_SEO_META.explore.description,
-    canonicalPath: '/',
+    title: 'Page Not Found (404) | IRMutual',
+    h1: 'Page Not Found',
+    description: 'The requested page could not be found on IRMutual. Search 3,400+ Indian Railways mutual transfer listings across all 18 zones.',
+    canonicalPath: clean,
+    isKnown: false,
+    noindex: true,
+    kind: 'unknown',
+    breadcrumbs: [
+      { name: 'Home', path: '/' },
+      { name: '404', path: clean },
+    ],
   };
 }

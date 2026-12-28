@@ -1,5 +1,5 @@
-const CACHE_NAME = 'irmutual-v2';
-const STATIC_ASSETS = ['/favicon.svg', '/manifest.webmanifest', '/og-banner.svg'];
+const CACHE_NAME = 'irmutual-v3';
+const STATIC_ASSETS = ['/favicon.svg', '/manifest.webmanifest', '/logo.png', '/icon-192.png', '/og-banner.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
