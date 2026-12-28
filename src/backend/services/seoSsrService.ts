@@ -172,23 +172,72 @@ function buildRouteParagraphs(meta: ResolvedSeoMeta, totalActive: number, routeC
   ];
 }
 
+const SSR_STYLES = `<style>
+.irm-ssr{min-height:100vh;background:#FBF8F3;color:#141C1B;font-family:'Plus Jakarta Sans',system-ui,-apple-system,sans-serif;margin:0;padding:0}
+.irm-ssr *{box-sizing:border-box}
+.irm-ssr a{color:#0A2E2E;text-decoration:none}
+.irm-ssr-hdr{height:64px;background:rgba(251,248,243,.92);border-bottom:1px solid rgba(10,46,46,.08);display:flex;align-items:center;justify-content:space-between;padding:0 24px;position:sticky;top:0}
+.irm-ssr-brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:15px;color:#0A2E2E}
+.irm-ssr-mark{width:34px;height:34px;border-radius:10px;background:#0A2E2E;display:inline-flex;align-items:center;justify-content:center;color:#5FE3BE;font-weight:900;font-size:16px}
+.irm-ssr-sub{display:block;font-size:10px;font-weight:600;color:#5C625F}
+.irm-ssr-nav{display:flex;gap:16px;font-size:12.5px;font-weight:600}
+.irm-ssr-nav a{color:#5C625F}
+.irm-ssr-nav a:hover{color:#0A2E2E}
+.irm-ssr-hero{min-height:calc(100vh - 64px);max-width:860px;margin:0 auto;padding:72px 20px 56px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+.irm-ssr-pill{display:inline-flex;align-items:center;gap:8px;padding:6px 14px;border-radius:999px;background:#E4F2ED;color:#0A2E2E;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;margin-bottom:20px}
+.irm-ssr-dot{width:7px;height:7px;border-radius:50%;background:#0D6B5E}
+.irm-ssr-h1{font-family:'Fraunces',Georgia,serif;font-size:clamp(1.85rem,4vw,2.9rem);line-height:1.14;font-weight:600;color:#0A2E2E;margin:0 0 14px;letter-spacing:-.02em}
+.irm-ssr-lead{font-size:15px;line-height:1.6;color:#5C625F;max-width:680px;margin:0 0 28px}
+.irm-ssr-searchbox{width:100%;max-width:640px;height:58px;border-radius:18px;background:#fff;border:1px solid rgba(10,46,46,.12);box-shadow:0 12px 30px -12px rgba(10,46,46,.14);display:flex;align-items:center;justify-content:space-between;padding:0 10px 0 20px;color:#8A928E;font-size:13.5px}
+.irm-ssr-btn{padding:10px 18px;border-radius:12px;background:#0A2E2E;color:#FBF8F3;font-size:12px;font-weight:700}
+.irm-ssr-loader{margin-top:22px;display:flex;align-items:center;gap:8px;font-size:12px;color:#0D6B5E;font-weight:600}
+.irm-ssr-bar{width:120px;height:4px;border-radius:999px;background:#E4F2ED;overflow:hidden;position:relative}
+.irm-ssr-bar i{position:absolute;inset:0;width:45%;border-radius:999px;background:#0D6B5E;animation:irmPulse 1.1s ease-in-out infinite}
+@keyframes irmPulse{0%{transform:translateX(-100%)}100%{transform:translateX(240%)}}
+.irm-ssr-body{max-width:1120px;margin:0 auto;padding:24px 20px 48px;display:flex;flex-direction:column;gap:24px}
+.irm-ssr-bc{font-size:12px;color:#5C625F}
+.irm-ssr-bc a{color:#0D6B5E;font-weight:600}
+.irm-ssr-card{background:#fff;border:1px solid rgba(10,46,46,.09);border-radius:20px;padding:22px}
+.irm-ssr-card h2{font-size:17px;font-weight:800;color:#0A2E2E;margin:0 0 12px}
+.irm-ssr-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px;list-style:none;margin:0;padding:0}
+.irm-ssr-item{background:#FBF8F3;border:1px solid rgba(10,46,46,.08);border-radius:14px;padding:12px 14px;font-size:12.5px;line-height:1.5}
+.irm-ssr-tags{display:flex;flex-wrap:wrap;gap:8px;margin:0}
+.irm-ssr-tag{padding:6px 12px;border-radius:999px;background:#FBF8F3;border:1px solid rgba(10,46,46,.1);font-size:12px;font-weight:600;color:#0A2E2E}
+.irm-ssr-faq{border-top:1px solid rgba(10,46,46,.08);padding:12px 0}
+.irm-ssr-faq h3{font-size:13.5px;font-weight:700;color:#0A2E2E;margin:0 0 4px}
+.irm-ssr-faq p{font-size:12.5px;color:#5C625F;margin:0;line-height:1.55}
+.irm-ssr-ftr{border-top:1px solid rgba(10,46,46,.08);background:#fff;padding:24px 20px;text-align:center;font-size:12px;color:#5C625F}
+.irm-ssr-ftr nav{margin-top:8px;display:flex;flex-wrap:wrap;justify-content:center;gap:14px}
+.irm-ssr-ftr a{color:#0D6B5E;font-weight:600}
+@media(max-width:720px){.irm-ssr-nav{display:none}.irm-ssr-hero{padding:44px 16px}}
+</style>`;
+
 function renderSemanticRootHtml(
   meta: ResolvedSeoMeta,
   baseUrl: string,
   preview: { totalActive: number; routeCount: number; samples: SampleListing[] }
 ): string {
   if (meta.kind === 'unknown') {
-    return `<div style="max-width:760px;margin:64px auto;padding:24px;font-family:system-ui,sans-serif;color:#0A2E2E">
-  <header><a href="/" style="font-weight:800;font-size:20px;color:#0A2E2E;text-decoration:none">IRMutual — irmutual.in</a></header>
-  <main style="margin-top:32px">
-    <h1>404 — Page Not Found</h1>
-    <p>The page you requested does not exist on IRMutual. Browse active Indian Railways mutual transfer listings below.</p>
-    <p><a href="/">Explore Mutual Transfers</a> · <a href="/directory">Browse Transfer Directory</a> · <a href="/forms-proforma">Download Annexure-A PDF Forms</a></p>
+    return `${SSR_STYLES}<div class="irm-ssr">
+  <header class="irm-ssr-hdr">
+    <a href="/" class="irm-ssr-brand"><span class="irm-ssr-mark">⇄</span><span>IRMutual<span class="irm-ssr-sub">irmutual.in</span></span></a>
+  </header>
+  <main class="irm-ssr-hero">
+    <span class="irm-ssr-pill"><span class="irm-ssr-dot"></span>Error 404</span>
+    <h1 class="irm-ssr-h1">404 — Page Not Found</h1>
+    <p class="irm-ssr-lead">The page you requested does not exist on IRMutual. Return home to search active Indian Railways mutual transfer listings across all 18 zones.</p>
+    <div style="display:flex;gap:12px;flex-wrap:wrap;justify-content:center">
+      <a href="/" class="irm-ssr-btn">Explore Mutual Transfers</a>
+      <a href="/directory" class="irm-ssr-tag">Browse Directory</a>
+      <a href="/forms-proforma" class="irm-ssr-tag">Annexure-A PDF Forms</a>
+    </div>
   </main>
 </div>`;
   }
 
   const paragraphs = buildRouteParagraphs(meta, preview.totalActive, preview.routeCount);
+  const leadParagraph = paragraphs[0] || '';
+  const extraParagraphs = paragraphs.slice(1);
   const breadcrumbHtml = meta.breadcrumbs
     .map((b, i) =>
       i === meta.breadcrumbs.length - 1
@@ -199,13 +248,13 @@ function renderSemanticRootHtml(
 
   const samplesHtml =
     preview.samples.length > 0
-      ? `<section>
+      ? `<section class="irm-ssr-card">
       <h2>Active Mutual Transfer Listings</h2>
-      <ul>
+      <ul class="irm-ssr-grid">
         ${preview.samples
           .map(
             (s) =>
-              `<li><strong>${esc(s.name)}</strong> — ${esc(s.division)} (${esc(s.zone)}) to ${esc(s.wanted)} · ${esc(s.post)} · GP ₹${esc(s.gradePay)} · ${esc(s.category)}</li>`
+              `<li class="irm-ssr-item"><strong>${esc(s.name)}</strong><br/>${esc(s.division)} (${esc(s.zone)}) → ${esc(s.wanted)}<br/><span style="color:#5C625F">${esc(s.post)} • GP ₹${esc(s.gradePay)} • ${esc(s.category)}</span></li>`
           )
           .join('\n        ')}
       </ul>
@@ -215,61 +264,72 @@ function renderSemanticRootHtml(
   const faqHtml =
     meta.kind === 'legal'
       ? ''
-      : `<section>
+      : `<section class="irm-ssr-card">
       <h2>Frequently Asked Questions About Indian Railways Mutual Transfer</h2>
       ${SEO_FAQS.map(
         (f) =>
-          `<article><h3>${esc(f.question)}</h3><p>${esc(f.answer)}</p></article>`
+          `<article class="irm-ssr-faq"><h3>${esc(f.question)}</h3><p>${esc(f.answer)}</p></article>`
       ).join('\n      ')}
     </section>`;
 
-  return `<div style="max-width:1120px;margin:0 auto;padding:24px;font-family:system-ui,-apple-system,sans-serif;color:#141C1B;background:#FBF8F3">
-  <header>
-    <a href="${esc(baseUrl)}/"><strong>IRMutual</strong> (irmutual.in) — Indian Railways Mutual Transfer Portal</a>
-    <nav aria-label="Primary">
-      <a href="/">Explore</a> |
-      <a href="/directory">Transfer Directory</a> |
-      <a href="/matches">2-Way &amp; 3-Way Matches</a> |
-      <a href="/zone-analytics">Zone Analytics</a> |
-      <a href="/forms-proforma">Forms &amp; Annexure-A PDF</a> |
-      <a href="/irem-rules">IREM Para 226 Rules</a> |
-      <a href="/eligibility-checker">Eligibility Checker</a>
+  return `${SSR_STYLES}<div class="irm-ssr">
+  <header class="irm-ssr-hdr">
+    <a href="${esc(baseUrl)}/" class="irm-ssr-brand"><span class="irm-ssr-mark">⇄</span><span>IRMutual<span class="irm-ssr-sub">irmutual.in</span></span></a>
+    <nav class="irm-ssr-nav" aria-label="Primary">
+      <a href="/">Explore</a>
+      <a href="/directory">Directory</a>
+      <a href="/matches">Matches</a>
+      <a href="/zone-analytics">Analytics</a>
+      <a href="/forms-proforma">Forms &amp; PDF</a>
+      <a href="/calculator">Calculator</a>
+      <a href="/irem-rules">IREM Rules</a>
     </nav>
   </header>
-  <nav aria-label="Breadcrumb">${breadcrumbHtml}</nav>
   <main>
-    <h1>${esc(meta.h1)}</h1>
-    ${paragraphs.map((p) => `<p>${esc(p)}</p>`).join('\n    ')}
-    ${samplesHtml}
-    <section>
-      <h2>Mutual Transfer Tools Across All 18 Zones</h2>
-      <ul>
-        <li><a href="/matches">2-Way, 3-Way &amp; 4-Way Mutual Transfer Chain Finder</a></li>
-        <li><a href="/forms-proforma">7 Official A4 PDF Proformas (Joint Annexure-A, IREM Para 226 Undertaking, 3-Way Chain, Reversion Consent)</a></li>
-        <li><a href="/zone-analytics">Live Zone Supply &amp; Demand Analytics (All 18 Indian Railways Zones)</a></li>
-        <li><a href="/irem-rules">IREM Vol-I Para 226 &amp; RBE Circular Guide (131/2017, 22/2018, 08/2019)</a></li>
-      </ul>
+    <section class="irm-ssr-hero">
+      <div class="irm-ssr-pill"><span class="irm-ssr-dot"></span>All 18 Zones • 70+ Divisions • Free Portal</div>
+      <h1 class="irm-ssr-h1">${esc(meta.h1)}</h1>
+      <p class="irm-ssr-lead">${esc(leadParagraph)}</p>
+      <div class="irm-ssr-searchbox" aria-hidden="true">
+        <span>Search zone, division, post or route…</span>
+        <span class="irm-ssr-btn">Search</span>
+      </div>
+      <div class="irm-ssr-loader"><span class="irm-ssr-bar"><i></i></span><span>Loading live portal…</span></div>
     </section>
-    <section>
-      <h2>Browse by Indian Railways Zone</h2>
-      <p>${SEO_ZONES.map((z) => `<a href="/transfers/zone/${esc(z.slug)}">${esc(z.name)} (${esc(z.code)})</a>`).join(' · ')}</p>
-      <h2>Popular Divisions</h2>
-      <p>${SEO_DIVISIONS.slice(0, 36).map((d) => `<a href="/transfers/division/${esc(d.slug)}">${esc(d.name)} (${esc(d.zoneCode)})</a>`).join(' · ')}</p>
-      <h2>Browse by Cadre / Designation</h2>
-      <p>${SEO_POSTS.map((p) => `<a href="/transfers/post/${esc(p.slug)}">${esc(p.name)}</a>`).join(' · ')}</p>
-      <h2>Popular Mutual Transfer Routes</h2>
-      <p>${SEO_CORRIDORS.slice(0, 20).map((c) => `<a href="/transfers/route/${esc(c.slug)}">${esc(c.from)} to ${esc(c.to)}</a>`).join(' · ')}</p>
-    </section>
-    ${faqHtml}
+    <div class="irm-ssr-body">
+      <nav class="irm-ssr-bc" aria-label="Breadcrumb">${breadcrumbHtml}</nav>
+      ${extraParagraphs.length > 0 ? `<section class="irm-ssr-card">${extraParagraphs.map((p) => `<p style="font-size:13.5px;line-height:1.65;color:#33413F;margin:0">${esc(p)}</p>`).join('')}</section>` : ''}
+      ${samplesHtml}
+      <section class="irm-ssr-card">
+        <h2>Mutual Transfer Tools Across All 18 Zones</h2>
+        <ul class="irm-ssr-grid">
+          <li class="irm-ssr-item"><a href="/matches"><strong>2-Way, 3-Way &amp; 4-Way Chain Finder</strong></a></li>
+          <li class="irm-ssr-item"><a href="/forms-proforma"><strong>12 Official DRM Forms &amp; 6-in-1 PDF Pack</strong></a></li>
+          <li class="irm-ssr-item"><a href="/calculator"><strong>Seniority &amp; 7th CPC Pay Calculator</strong></a></li>
+          <li class="irm-ssr-item"><a href="/zone-analytics"><strong>Live Zone Supply &amp; Demand Analytics</strong></a></li>
+        </ul>
+      </section>
+      <section class="irm-ssr-card">
+        <h2>Browse by Indian Railways Zone</h2>
+        <p class="irm-ssr-tags">${SEO_ZONES.map((z) => `<a class="irm-ssr-tag" href="/transfers/zone/${esc(z.slug)}">${esc(z.name)} (${esc(z.code)})</a>`).join('')}</p>
+        <h2 style="margin-top:20px">Popular Divisions</h2>
+        <p class="irm-ssr-tags">${SEO_DIVISIONS.slice(0, 36).map((d) => `<a class="irm-ssr-tag" href="/transfers/division/${esc(d.slug)}">${esc(d.name)} (${esc(d.zoneCode)})</a>`).join('')}</p>
+        <h2 style="margin-top:20px">Browse by Cadre / Designation</h2>
+        <p class="irm-ssr-tags">${SEO_POSTS.map((p) => `<a class="irm-ssr-tag" href="/transfers/post/${esc(p.slug)}">${esc(p.name)}</a>`).join('')}</p>
+        <h2 style="margin-top:20px">Popular Mutual Transfer Routes</h2>
+        <p class="irm-ssr-tags">${SEO_CORRIDORS.slice(0, 20).map((c) => `<a class="irm-ssr-tag" href="/transfers/route/${esc(c.slug)}">${esc(c.from)} → ${esc(c.to)}</a>`).join('')}</p>
+      </section>
+      ${faqHtml}
+    </div>
   </main>
-  <footer>
+  <footer class="irm-ssr-ftr">
     <p>Independent Indian Railways Mutual Transfer Directory — not affiliated with Ministry of Railways / IRCTC / HRMS.</p>
     <nav aria-label="Footer">
-      <a href="/about">About Us</a> ·
-      <a href="/privacy-policy">Privacy Policy</a> ·
-      <a href="/terms">Terms of Use</a> ·
-      <a href="/disclaimer">Disclaimer</a> ·
-      <a href="/contact">Contact &amp; Support</a> ·
+      <a href="/about">About Us</a>
+      <a href="/privacy-policy">Privacy Policy</a>
+      <a href="/terms">Terms of Use</a>
+      <a href="/disclaimer">Disclaimer</a>
+      <a href="/contact">Contact &amp; Support</a>
       <a href="/sitemap.xml">Sitemap</a>
     </nav>
   </footer>
