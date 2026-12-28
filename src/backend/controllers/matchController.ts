@@ -8,9 +8,11 @@ import { RailwayRuleEngine } from '../../railwayRuleEngine';
 import {
   NEARBY_ZONES_MAP,
   escapeRegex,
+  evaluatePostCadreCompatibility,
   getAllZonesForDivision,
   getNearbyDivisions,
   normalizeDepartment,
+  resolvePostCadre,
   sanitizeEmployeeDisplayName,
 } from '../../data/railwayMasterData';
 import type { AuthRequest } from '../middlewares/auth';
@@ -151,11 +153,24 @@ export const getMatches = async (req: AuthRequest, res: Response, next: any) => 
         const wanted = Array.from(wantedSet);
         const expandedMyZones = Array.from(myZonesSet);
 
-        const [directPool, outboundPool, inboundPool, bridgePool, gCount] = await Promise.all([
+        // Expand department filter strictly for officially permitted cross-wing cadres:
+        // - Level-1 (GP ₹1800): ANY department (RBE 99/2018 & RBE 67/2025)
+        // - ALP Running: Mechanical & Electrical
+        // - CCTC / TC / TTE Merged Cadre (RBE 28/2018): Commercial & Operating (Traffic)
+        const myCadre = resolvePostCadre(myReq.post, myReq.department, myReq.gradePay);
+        const deptFilter: Record<string, any> = myCadre.isLevel1
+          ? {}
+          : myCadre.cadreId === 'ALP_RUNNING'
+            ? { department: { $in: Array.from(new Set(['Mechanical', 'Electrical', dept])) } }
+            : myCadre.cadreId === 'CCTC_COMMERCIAL'
+              ? { department: { $in: Array.from(new Set(['Commercial', 'Operating (Traffic)', dept])) } }
+              : { department: dept };
+
+        const [directPool, outboundPool, inboundPool, bridgePool, gCandidates] = await Promise.all([
           TransferRequest.find({
             isActive: true,
             userId: { $ne: req.user.userId },
-            department: dept,
+            ...deptFilter,
             gradePay: gp,
             zone: { $in: wanted },
             wantedZones: { $in: expandedMyZones },
@@ -168,7 +183,7 @@ export const getMatches = async (req: AuthRequest, res: Response, next: any) => 
           TransferRequest.find({
             isActive: true,
             userId: { $ne: req.user.userId },
-            department: dept,
+            ...deptFilter,
             gradePay: gp,
             zone: { $in: wanted },
           })
@@ -180,7 +195,7 @@ export const getMatches = async (req: AuthRequest, res: Response, next: any) => 
           TransferRequest.find({
             isActive: true,
             userId: { $ne: req.user.userId },
-            department: dept,
+            ...deptFilter,
             gradePay: gp,
             wantedZones: { $in: expandedMyZones },
           })
@@ -192,7 +207,7 @@ export const getMatches = async (req: AuthRequest, res: Response, next: any) => 
           TransferRequest.find({
             isActive: true,
             userId: { $ne: req.user.userId },
-            department: dept,
+            ...deptFilter,
             gradePay: gp,
           })
             .populate('userId', userSelectFields)
@@ -200,16 +215,22 @@ export const getMatches = async (req: AuthRequest, res: Response, next: any) => 
             .limit(200)
             .maxTimeMS(5000)
             .lean(),
-          CommunityPost.countDocuments({
+          CommunityPost.find({
             isActive: true,
-            department: dept,
+            ...deptFilter,
             gradePay: gp,
             zone: { $in: wanted },
             wantedZones: { $in: expandedMyZones },
-          }).maxTimeMS(5000),
+          })
+            .select('post department gradePay')
+            .limit(300)
+            .maxTimeMS(5000)
+            .lean(),
         ]);
 
-        groupMatchesCount = gCount || 0;
+        groupMatchesCount = gCandidates.filter(
+          (gc: any) => evaluatePostCadreCompatibility(myReq, gc).allowed
+        ).length;
 
         // Deduplicate by _id while always keeping myReq in pool
         const seen = new Set<string>();
@@ -225,16 +246,17 @@ export const getMatches = async (req: AuthRequest, res: Response, next: any) => 
         if (includePool) {
           const rawPoolPosts = await CommunityPost.find({
             isActive: true,
-            department: dept,
+            ...deptFilter,
             gradePay: gp,
             $or: [{ zone: { $in: wanted } }, { wantedZones: { $in: expandedMyZones } }],
           })
             .sort({ confidence: -1, postedAt: -1 })
-            .limit(250)
+            .limit(300)
             .maxTimeMS(5000)
             .lean();
 
           for (const pp of rawPoolPosts) {
+            if (!evaluatePostCadreCompatibility(myReq, pp).allowed) continue;
             const mapped = mapPoolPostToCandidate(pp, Boolean(req.user), siteCfg.maskGuestContacts);
             if (mapped) poolCandidates.push(mapped);
           }

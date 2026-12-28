@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
-import { BookOpen, FileText, AlertTriangle, Scale, CheckCircle2, ChevronRight, ChevronDown, HeartPulse, ShieldAlert, Search } from 'lucide-react';
+import { BookOpen, FileText, AlertTriangle, Scale, CheckCircle2, ChevronRight, ChevronDown, HeartPulse, ShieldAlert, Search, ArrowLeftRight } from 'lucide-react';
+import { OFFICIAL_CADRE_MUTUAL_RULES } from '../data/railwayMasterData';
 
 const RBE_CIRCULARS_VAULT = [
   { code: 'IREC Vol-I Rule 230', subject: 'Mutual exchange transfer rules & equal-grade condition', tag: 'Core Rule' },
@@ -177,6 +178,57 @@ export default function RailwayRuleGuide() {
               <p className="text-[11px] text-[#D4E3DF] leading-relaxed">{s.desc}</p>
             </div>
           ))}
+        </div>
+      </div>
+
+      {/* Official Post-to-Post Mutual Transfer Matrix */}
+      <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 space-y-4 shadow-sm">
+        <div className="flex items-center gap-2.5">
+          <div className="w-9 h-9 rounded-xl bg-[#E4F2ED] dark:bg-teal-950 text-[#0D6B5E] dark:text-teal-300 flex items-center justify-center shrink-0">
+            <ArrowLeftRight size={18} />
+          </div>
+          <div>
+            <h2 className="text-lg font-black text-slate-800 dark:text-white">
+              Which Post Can Swap With Which Post? (Official Matrix)
+            </h2>
+            <p className="text-xs text-slate-500">
+              Our matching &amp; 3-way chain engine strictly enforces these official Railway Board cadre rules
+            </p>
+          </div>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="bg-[#FBF8F3] dark:bg-slate-800/70 text-[10px] uppercase tracking-wider text-slate-500">
+                <th className="px-3.5 py-2.5 rounded-l-lg">Your Post / Cadre</th>
+                <th className="px-3.5 py-2.5">Eligible Mutual Partner Post</th>
+                <th className="px-3.5 py-2.5">Rule Type</th>
+                <th className="px-3.5 py-2.5 rounded-r-lg">Reference</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              {OFFICIAL_CADRE_MUTUAL_RULES.map((row) => (
+                <tr key={row.cadre}>
+                  <td className="px-3.5 py-2.5 font-bold text-[#0A2E2E] dark:text-white">{row.cadre}</td>
+                  <td className="px-3.5 py-2.5 text-slate-600 dark:text-slate-300">{row.canSwapWith}</td>
+                  <td className="px-3.5 py-2.5">
+                    <span
+                      className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap ${
+                        row.type === 'Cross-Dept Allowed'
+                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                          : row.type === 'Merged Cadre'
+                            ? 'bg-teal-100 text-teal-800 dark:bg-teal-950 dark:text-teal-300'
+                            : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
+                      }`}
+                    >
+                      {row.type}
+                    </span>
+                  </td>
+                  <td className="px-3.5 py-2.5 font-mono text-[10px] font-semibold text-slate-500 whitespace-nowrap">{row.ref}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       </div>
 

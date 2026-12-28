@@ -2,11 +2,13 @@ import { RailwayRuleEngine, type MasterProfile } from '../../railwayRuleEngine';
 import {
   NEARBY_ZONES_MAP,
   areDivisionsNearby,
+  evaluatePostCadreCompatibility,
   findZoneByDivision,
   getAllZonesForDivision,
   getDivisionsForZone,
   getNearbyDivisions,
   normalizeDepartment,
+  resolvePostCadre,
   type MedicalCategory,
   type RecruitmentType,
   type SocialCategory,
@@ -215,19 +217,46 @@ export function findMatchCycles(
   const profileCache = new Map<string, MasterProfile>();
   const evalCache = new Map<string, ReturnType<typeof RailwayRuleEngine.evaluateMatch>>();
 
-  const getBucketKey = (dept: string, gp: string, zone: string) =>
-    `${normalizeDepartment(dept)}|${String(gp).trim()}|${String(zone).trim()}`;
+  const CROSS_DEPT_CADRES = new Set([
+    'ALP_RUNNING',
+    'CCTC_COMMERCIAL',
+    'STATION_MASTER',
+    'TRAIN_MANAGER',
+    'RPF_SECURITY',
+    'POINTSMAN',
+    'TRACKMAN',
+    'SECTION_CONTROLLER',
+    'TRAINS_CLERK',
+    'MEDICAL_NURSING',
+    'MEDICAL_PHARMACIST',
+  ]);
+
+  const getBucketKeysForEmp = (emp: CandidateEmployee, zone: string): string[] => {
+    const gp = String(emp.gradePay).trim();
+    const z = String(zone).trim();
+    // Level-1 (GP ₹1800) cross-department relaxation per RBE 99/2018 & RBE 67/2025
+    if (gp === '1800') {
+      return [`LEVEL1|1800|${z}`];
+    }
+    const cadre = resolvePostCadre(emp.post, emp.department, gp);
+    const deptKey = `DEPT:${normalizeDepartment(emp.department)}|${gp}|${z}`;
+    if (CROSS_DEPT_CADRES.has(cadre.cadreId)) {
+      return [`CADRE:${cadre.cadreId}|${gp}|${z}`, deptKey];
+    }
+    return [deptKey];
+  };
 
   for (const emp of employees) {
     const zonesForEmp = Array.from(new Set([emp.zone, ...getAllZonesForDivision(emp.division)]));
     for (const z of zonesForEmp) {
-      const key = getBucketKey(emp.department, emp.gradePay, z);
-      let bucket = bucketMap.get(key);
-      if (!bucket) {
-        bucket = [];
-        bucketMap.set(key, bucket);
+      for (const key of getBucketKeysForEmp(emp, z)) {
+        let bucket = bucketMap.get(key);
+        if (!bucket) {
+          bucket = [];
+          bucketMap.set(key, bucket);
+        }
+        bucket.push(emp);
       }
-      bucket.push(emp);
     }
     profileCache.set(emp.id, toMasterProfile(emp));
   }
@@ -268,16 +297,21 @@ export function findMatchCycles(
     const searchZones = getCandidateZonesForSeeker(emp);
 
     for (const z of searchZones) {
-      const bucket = bucketMap.get(getBucketKey(emp.department, emp.gradePay, z));
-      if (!bucket) continue;
-      for (const candidate of bucket) {
-        if (candidate.id === emp.id || seen.has(candidate.id)) continue;
-        const fit = evaluateLocationFit(emp, candidate, includeNearby);
-        if (fit.tier === 'none') continue;
-        const evaluation = getEdgeEval(emp, candidate);
-        if (onlyEligible && !evaluation.isEligible) continue;
-        seen.add(candidate.id);
-        scored.push({ emp: candidate, bonus: fit.bonus });
+      for (const key of getBucketKeysForEmp(emp, z)) {
+        const bucket = bucketMap.get(key);
+        if (!bucket) continue;
+        for (const candidate of bucket) {
+          if (candidate.id === emp.id || seen.has(candidate.id)) continue;
+          // HARD GATE: Enforce official Indian Railways post-to-post cadre equivalence
+          const cadreFit = evaluatePostCadreCompatibility(emp, candidate);
+          if (!cadreFit.allowed) continue;
+          const fit = evaluateLocationFit(emp, candidate, includeNearby);
+          if (fit.tier === 'none') continue;
+          const evaluation = getEdgeEval(emp, candidate);
+          if (onlyEligible && !evaluation.isEligible) continue;
+          seen.add(candidate.id);
+          scored.push({ emp: candidate, bonus: fit.bonus + cadreFit.scoreDelta });
+        }
       }
     }
 

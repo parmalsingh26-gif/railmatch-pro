@@ -927,3 +927,390 @@ export function sanitizeEmployeeDisplayName(name?: string, post?: string, divisi
   return 'Railway Employee';
 }
 
+/* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ * Official Indian Railways Post-to-Post Cadre Equivalence Matrix
+ * Aligned with: IREM Vol-I Para 226, RBE 08/2019 (same corresponding cadre),
+ * RBE 28/2018 (CCTC/TC/TTE/CC/ECRC merged commercial cadre),
+ * RBE 99/2018 & RBE 67/2025 (Level-1 GP ₹1800 cross-department relaxation).
+ * ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */
+
+export type RailwayCadreId =
+  | 'ALP_RUNNING'
+  | 'STATION_MASTER'
+  | 'TRAIN_MANAGER'
+  | 'CCTC_COMMERCIAL'
+  | 'SECTION_CONTROLLER'
+  | 'TRAINS_CLERK'
+  | 'POINTSMAN'
+  | 'TRACKMAN'
+  | 'TECH_MECH_CW'
+  | 'TECH_ELEC_TRD'
+  | 'TECH_ELEC_TRS'
+  | 'TECH_ELEC_POWER'
+  | 'TECH_SIGNAL_ESM'
+  | 'TECH_TELECOM_TCM'
+  | 'TECH_GENERIC'
+  | 'JE_PWAY'
+  | 'JE_WORKS'
+  | 'JE_SIGNAL'
+  | 'JE_TELECOM'
+  | 'JE_MECH'
+  | 'JE_ELEC'
+  | 'JE_GENERIC'
+  | 'CLERK_MINISTERIAL'
+  | 'RPF_SECURITY'
+  | 'MEDICAL_NURSING'
+  | 'MEDICAL_PHARMACIST'
+  | 'MEDICAL_LAB_HEALTH'
+  | 'HELPER_LEVEL1'
+  | 'UNSPECIFIED';
+
+const CADRE_LABELS: Record<RailwayCadreId, string> = {
+  ALP_RUNNING: 'ALP / Loco Pilot (Running)',
+  STATION_MASTER: 'Station Master (SM / ASM / SS)',
+  TRAIN_MANAGER: 'Train Manager (Guard)',
+  CCTC_COMMERCIAL: 'CCTC / TC / TTE / Commercial Clerk',
+  SECTION_CONTROLLER: 'Section Controller',
+  TRAINS_CLERK: 'Trains Clerk (TNC)',
+  POINTSMAN: 'Pointsman / Shuntman / Cabinman',
+  TRACKMAN: 'Trackman / Track Maintainer',
+  TECH_MECH_CW: 'Technician (Mech / C&W / Fitter)',
+  TECH_ELEC_TRD: 'Technician (TRD / OHE / PSI)',
+  TECH_ELEC_TRS: 'Technician (TRS / Elec Loco)',
+  TECH_ELEC_POWER: 'Technician (Power / AC / TL)',
+  TECH_SIGNAL_ESM: 'Signal Maintainer (ESM / Sig Tech)',
+  TECH_TELECOM_TCM: 'Telecom Maintainer (TCM / Tele Tech)',
+  TECH_GENERIC: 'Technician (Trade Unspecified)',
+  JE_PWAY: 'JE / SSE (P.Way)',
+  JE_WORKS: 'JE / SSE (Works / Bridge)',
+  JE_SIGNAL: 'JE / SSE (Signal)',
+  JE_TELECOM: 'JE / SSE (Telecom)',
+  JE_MECH: 'JE / SSE (Mechanical / C&W)',
+  JE_ELEC: 'JE / SSE (Electrical)',
+  JE_GENERIC: 'JE / SSE (Wing Unspecified)',
+  CLERK_MINISTERIAL: 'Ministerial Clerk / OS / Accounts / Steno',
+  RPF_SECURITY: 'RPF (Constable / HC / SI)',
+  MEDICAL_NURSING: 'Nursing Officer / Staff Nurse',
+  MEDICAL_PHARMACIST: 'Pharmacist',
+  MEDICAL_LAB_HEALTH: 'Health / Lab / Paramedical',
+  HELPER_LEVEL1: 'Level-1 Helper / Assistant / Khalasi',
+  UNSPECIFIED: 'Unspecified Post',
+};
+
+export interface ResolvedPostCadre {
+  cadreId: RailwayCadreId;
+  label: string;
+  isLevel1: boolean;
+  normalizedDept: string;
+}
+
+export function resolvePostCadre(
+  post?: string,
+  department?: string,
+  gradePay?: string
+): ResolvedPostCadre {
+  const gpDigits = String(gradePay || '').replace(/\D/g, '');
+  const isLevel1 = gpDigits === '1800';
+  const normDept = department ? normalizeDepartment(department) : '';
+  const p = String(post || '').toLowerCase().trim();
+  const d = normDept.toLowerCase();
+  const combined = `${p} ${d}`;
+
+  const make = (cadreId: RailwayCadreId): ResolvedPostCadre => ({
+    cadreId,
+    label: CADRE_LABELS[cadreId],
+    isLevel1,
+    normalizedDept: normDept,
+  });
+
+  if (!p || p === 'unspecified' || p === 'railway staff' || p === 'employee') {
+    return make('UNSPECIFIED');
+  }
+
+  // 1. Running Staff — ALP / Loco Pilot / Shunter (before Mechanical/Electrical checks)
+  if (/\b(alp|asst\.?\s*loco|assistant\s*loco|sr\.?\s*alp|loco\s*pilot|lps|lpg|lpm|shunter)\b/i.test(p)) {
+    return make('ALP_RUNNING');
+  }
+
+  // 2. RPF / Security
+  if (/\b(rpf|rps|constable|head\s*constable|\bhc\b|\basi\b|\bsi\b|\bipf\b)\b/i.test(p) || d.includes('security') || d.includes('rpf')) {
+    return make('RPF_SECURITY');
+  }
+
+  // 3. Medical & Paramedical
+  if (/\b(nurs|staff\s*nurse|nursing\s*officer)\b/i.test(p)) return make('MEDICAL_NURSING');
+  if (/\b(pharmacist|pharma)\b/i.test(p)) return make('MEDICAL_PHARMACIST');
+  if (/\b(lab\s*tech|lab\s*assistant|health\s*inspector|malaria|radiographer|physiotherapist|ecg\s*tech|optometrist)\b/i.test(p)) {
+    return make('MEDICAL_LAB_HEALTH');
+  }
+
+  // 4. Station Master / ASM / SS
+  if (/\b(station\s*master|asst\.?\s*station|assistant\s*station|station\s*superintendent|\bsm\b|\basm\b|\bss\b)\b/i.test(p)) {
+    return make('STATION_MASTER');
+  }
+
+  // 5. Train Manager / Guard
+  if (/\b(train\s*manager|goods\s*guard|passenger\s*guard|mail\s*guard|express\s*guard|\bguard\b|\bgd\b)\b/i.test(p)) {
+    return make('TRAIN_MANAGER');
+  }
+
+  // 6. Section Controller & Trains Clerk
+  if (/\b(section\s*controller|dy\.?\s*chief\s*controller|controller|\bscnl\b)\b/i.test(p)) {
+    return make('SECTION_CONTROLLER');
+  }
+  if (/\b(trains?\s*clerk|\btnc\b)\b/i.test(p)) {
+    return make('TRAINS_CLERK');
+  }
+
+  // 7. Commercial merged cadre (RBE 28/2018: CCTC / TC / TTE / CC / ECRC / Booking / Goods / Parcel Clerk)
+  if (
+    /\b(cctc|ticket\s*clerk|ticket\s*collector|ticket\s*examiner|\btc\b|\btte\b|ecrc|commercial\s*clerk|sr\.?\s*cc|cc\b|booking\s*clerk|goods\s*clerk|parcel\s*clerk|enquiry\s*cum\s*reservation|commercial\s*cum)\b/i.test(p)
+  ) {
+    return make('CCTC_COMMERCIAL');
+  }
+
+  // 8. Pointsman / Shuntman / Cabinman / Leverman
+  if (/\b(points\s*man|pointsman|shunt\s*man|shuntman|cabin\s*man|cabinman|lever\s*man|leverman)\b/i.test(p)) {
+    return make('POINTSMAN');
+  }
+
+  // 9. Trackman / Track Maintainer / Keyman / Mate / Gateman
+  if (/\b(track\s*man|trackman|track\s*maintainer|tm[\s-]*[iv1-4]|key\s*man|keyman|patrol\s*man|\bmate\b|gate\s*man|gateman)\b/i.test(p)) {
+    return make('TRACKMAN');
+  }
+
+  // 10. JE / SSE (before generic Technician)
+  if (/\b(\bje\b|junior\s*engineer|\bsse\b|senior\s*section\s*engineer|section\s*engineer)\b/i.test(p)) {
+    if (/\b(p\.?\s*way|permanent\s*way|track|civil)\b/i.test(combined)) return make('JE_PWAY');
+    if (/\b(works|bridge|iow)\b/i.test(combined)) return make('JE_WORKS');
+    if (/\b(sig|signal|s&t)\b/i.test(p) && !/\btele/i.test(p)) return make('JE_SIGNAL');
+    if (/\b(tele|telecom)\b/i.test(p)) return make('JE_TELECOM');
+    if (/\b(elec|electrical|trd|trs|ohe|power|ac|tl)\b/i.test(combined)) return make('JE_ELEC');
+    if (/\b(mech|mechanical|c&w|carriage|wagon|diesel|workshop|fitter)\b/i.test(combined)) return make('JE_MECH');
+    return make('JE_GENERIC');
+  }
+
+  // 11. Signal & Telecom Maintainers (distinct wings!)
+  if (/\b(esm|signal\s*maintainer|sig\.?\s*tech|tech.*signal|signal\s*helper)\b/i.test(p)) {
+    return make('TECH_SIGNAL_ESM');
+  }
+  if (/\b(tcm|telecom\s*maintainer|tele\.?\s*tech|tech.*telecom)\b/i.test(p)) {
+    return make('TECH_TELECOM_TCM');
+  }
+
+  // 12. Technicians (sub-trade & wing-specific)
+  if (/\b(tech|technician|fitter|welder|machinist|blacksmith|carpenter|painter|\bmcm\b|artisan|mechanic|electrician|wireman|maintainer)\b/i.test(p)) {
+    if (/\b(trd|ohe|psi|traction\s*dist)\b/i.test(combined)) return make('TECH_ELEC_TRD');
+    if (/\b(trs|loco\s*shed|elec.*loco|traction\s*roll)\b/i.test(combined)) return make('TECH_ELEC_TRS');
+    if (/\b(power|ac|air\s*cond|\btl\b|train\s*lighting|general\s*elec)\b/i.test(combined)) return make('TECH_ELEC_POWER');
+    if (/\b(c&w|carriage|wagon|diesel|fitter|welder|machinist|blacksmith|carpenter|painter|mech|mechanical)\b/i.test(combined)) {
+      return make('TECH_MECH_CW');
+    }
+    if (d.includes('signal')) return make('TECH_SIGNAL_ESM');
+    if (d.includes('telecom')) return make('TECH_TELECOM_TCM');
+    if (d.includes('electrical')) return make('TECH_ELEC_POWER');
+    if (d.includes('mechanical')) return make('TECH_MECH_CW');
+    return make('TECH_GENERIC');
+  }
+
+  // 13. Ministerial Clerks / OS / Accounts / Steno
+  if (/\b(clerk|jaa|os\b|office\s*superintendent|steno|typist|accounts|welfare\s*inspector|personnel|chief\s*os)\b/i.test(p)) {
+    return make('CLERK_MINISTERIAL');
+  }
+
+  // 14. Level-1 Helpers / Khalasi / Peon / Group D
+  if (/\b(helper|khalasi|peon|attendant|safai|hospital\s*attendant|group\s*d|asst\.?|assistant|bearer|cook)\b/i.test(p)) {
+    return make('HELPER_LEVEL1');
+  }
+
+  return make('UNSPECIFIED');
+}
+
+export interface CadreCompatibilityResult {
+  allowed: boolean;
+  tier: 'exact_cadre' | 'merged_cadre' | 'level1_rbe99' | 'subtrade_verify' | 'blocked';
+  scoreDelta: number;
+  ruleRef: string;
+  reason: string;
+  cadreLabel: string;
+}
+
+const DEPT_SCOPED_CADRES = new Set<RailwayCadreId>([
+  'TECH_GENERIC',
+  'JE_GENERIC',
+  'CLERK_MINISTERIAL',
+]);
+
+const TECH_CADRES = new Set<RailwayCadreId>([
+  'TECH_MECH_CW',
+  'TECH_ELEC_TRD',
+  'TECH_ELEC_TRS',
+  'TECH_ELEC_POWER',
+  'TECH_SIGNAL_ESM',
+  'TECH_TELECOM_TCM',
+]);
+
+const JE_CADRES = new Set<RailwayCadreId>([
+  'JE_PWAY',
+  'JE_WORKS',
+  'JE_SIGNAL',
+  'JE_TELECOM',
+  'JE_MECH',
+  'JE_ELEC',
+]);
+
+export function evaluatePostCadreCompatibility(
+  a: { post?: string; department?: string; gradePay?: string },
+  b: { post?: string; department?: string; gradePay?: string }
+): CadreCompatibilityResult {
+  const ca = resolvePostCadre(a.post, a.department, a.gradePay);
+  const cb = resolvePostCadre(b.post, b.department, b.gradePay);
+  const sameDept =
+    !ca.normalizedDept ||
+    !cb.normalizedDept ||
+    ca.normalizedDept === cb.normalizedDept;
+
+  // Rule A: Level-1 (GP ₹1800) cross-department relaxation (RBE 99/2018 & RBE 67/2025)
+  if (ca.isLevel1 && cb.isLevel1) {
+    if (ca.cadreId === cb.cadreId && ca.cadreId !== 'UNSPECIFIED') {
+      return {
+        allowed: true,
+        tier: 'exact_cadre',
+        scoreDelta: 0,
+        ruleRef: 'IREM Vol-I Para 226',
+        reason: `Exact Level-1 cadre match (${ca.label}).`,
+        cadreLabel: ca.label,
+      };
+    }
+    return {
+      allowed: true,
+      tier: 'level1_rbe99',
+      scoreDelta: -8,
+      ruleRef: 'RBE 99/2018 & RBE 67/2025',
+      reason: `Level-1 (GP ₹1800) cross-cadre swap allowed (${ca.label} ↔ ${cb.label}) under RBE 99/2018 & 67/2025, subject to destination medical fitness & training.`,
+      cadreLabel: `${ca.label} ↔ ${cb.label}`,
+    };
+  }
+
+  // Rule B: Exact & Officially Merged Cadres (Level-2+)
+  if (ca.cadreId === cb.cadreId && ca.cadreId !== 'UNSPECIFIED') {
+    if (DEPT_SCOPED_CADRES.has(ca.cadreId) && !sameDept) {
+      return {
+        allowed: false,
+        tier: 'blocked',
+        scoreDelta: -45,
+        ruleRef: 'IREM Vol-I Para 226 & RBE 08/2019',
+        reason: `Different department units (${ca.normalizedDept} vs ${cb.normalizedDept}) for ${ca.label}. Level-2+ mutual transfers require the same department & seniority unit.`,
+        cadreLabel: ca.label,
+      };
+    }
+
+    if (ca.cadreId === 'ALP_RUNNING' && !sameDept) {
+      return {
+        allowed: true,
+        tier: 'merged_cadre',
+        scoreDelta: -2,
+        ruleRef: 'IREM Vol-I Para 226 (Running Cadre)',
+        reason: `Compatible Running cadre swap (${ca.label}: ${ca.normalizedDept} ↔ ${cb.normalizedDept}). Verify traction/loco competency.`,
+        cadreLabel: ca.label,
+      };
+    }
+
+    if (ca.cadreId === 'CCTC_COMMERCIAL') {
+      return {
+        allowed: true,
+        tier: sameDept ? 'exact_cadre' : 'merged_cadre',
+        scoreDelta: 0,
+        ruleRef: 'RBE 28/2018 (Merged Commercial Cadre)',
+        reason: `Officially merged Commercial cadre match (${ca.label}) under RBE 28/2018.`,
+        cadreLabel: ca.label,
+      };
+    }
+
+    return {
+      allowed: true,
+      tier: 'exact_cadre',
+      scoreDelta: 0,
+      ruleRef: 'IREM Vol-I Para 226 & RBE 08/2019',
+      reason: `Exact corresponding cadre match (${ca.label}).`,
+      cadreLabel: ca.label,
+    };
+  }
+
+  // Rule C: Generic vs specific within the SAME department (or legacy unspecified post)
+  if (
+    sameDept &&
+    ((ca.cadreId === 'TECH_GENERIC' && TECH_CADRES.has(cb.cadreId)) ||
+      (cb.cadreId === 'TECH_GENERIC' && TECH_CADRES.has(ca.cadreId)))
+  ) {
+    return {
+      allowed: true,
+      tier: 'subtrade_verify',
+      scoreDelta: -10,
+      ruleRef: 'IREM Vol-I Para 226 (Verify Trade)',
+      reason: `Same department Technician listing — confirm exact sub-trade/wing equivalence (${ca.label} ↔ ${cb.label}) with Sr. DPO.`,
+      cadreLabel: ca.cadreId === 'TECH_GENERIC' ? cb.label : ca.label,
+    };
+  }
+
+  if (
+    sameDept &&
+    ((ca.cadreId === 'JE_GENERIC' && JE_CADRES.has(cb.cadreId)) ||
+      (cb.cadreId === 'JE_GENERIC' && JE_CADRES.has(ca.cadreId)))
+  ) {
+    return {
+      allowed: true,
+      tier: 'subtrade_verify',
+      scoreDelta: -10,
+      ruleRef: 'IREM Vol-I Para 226 (Verify Wing)',
+      reason: `Same department JE/SSE listing — confirm exact wing equivalence (${ca.label} ↔ ${cb.label}) with Sr. DPO.`,
+      cadreLabel: ca.cadreId === 'JE_GENERIC' ? cb.label : ca.label,
+    };
+  }
+
+  if (
+    sameDept &&
+    ca.normalizedDept &&
+    cb.normalizedDept &&
+    (ca.cadreId === 'UNSPECIFIED' || cb.cadreId === 'UNSPECIFIED')
+  ) {
+    return {
+      allowed: true,
+      tier: 'subtrade_verify',
+      scoreDelta: -12,
+      ruleRef: 'IREM Vol-I Para 226 (Verify Post)',
+      reason: `Same department (${ca.normalizedDept}), but one listing has an unspecified post — confirm exact cadre parity before applying.`,
+      cadreLabel: ca.cadreId !== 'UNSPECIFIED' ? ca.label : cb.label,
+    };
+  }
+
+  // Rule D: Strict block on cross-cadre Level-2+ swaps (RBE 08/2019)
+  return {
+    allowed: false,
+    tier: 'blocked',
+    scoreDelta: -45,
+    ruleRef: 'IREM Vol-I Para 226 & RBE 08/2019',
+    reason: `Cross-cadre swap NOT permitted for Level-2+: ${ca.label} cannot mutually swap with ${cb.label}. Both must belong to the same corresponding cadre & Pay Level.`,
+    cadreLabel: `${ca.label} × ${cb.label}`,
+  };
+}
+
+export const OFFICIAL_CADRE_MUTUAL_RULES: Array<{
+  cadre: string;
+  canSwapWith: string;
+  type: 'Same Cadre Only' | 'Merged Cadre' | 'Cross-Dept Allowed';
+  ref: string;
+}> = [
+  { cadre: 'ALP / Sr. ALP / Loco Pilot (GP ₹1900+)', canSwapWith: 'ALP / Loco Pilot of matching GP (Mech or Elec Running)', type: 'Merged Cadre', ref: 'Para 226' },
+  { cadre: 'Station Master (SM / ASM / SS)', canSwapWith: 'Station Master of matching Pay Level only', type: 'Same Cadre Only', ref: 'RBE 08/2019' },
+  { cadre: 'Train Manager (Goods / Mail Guard)', canSwapWith: 'Train Manager / Guard of matching Pay Level only', type: 'Same Cadre Only', ref: 'RBE 08/2019' },
+  { cadre: 'CCTC / TC / TTE / CC / ECRC', canSwapWith: 'Any merged Commercial cadre post (CCTC ↔ TC ↔ TTE ↔ CC ↔ ECRC)', type: 'Merged Cadre', ref: 'RBE 28/2018' },
+  { cadre: 'Technician (TRD / TRS / Power / C&W)', canSwapWith: 'Same wing & trade Technician of matching Pay Level only', type: 'Same Cadre Only', ref: 'RBE 08/2019' },
+  { cadre: 'Signal (ESM) & Telecom (TCM)', canSwapWith: 'ESM ↔ ESM only; TCM ↔ TCM only (no Signal ↔ Telecom swap)', type: 'Same Cadre Only', ref: 'RBE 08/2019' },
+  { cadre: 'JE / SSE (P.Way / Works / Sig / Tele / Elec / Mech)', canSwapWith: 'Same wing JE / SSE of matching Pay Level only', type: 'Same Cadre Only', ref: 'RBE 08/2019' },
+  { cadre: 'RPF (Constable / HC / SI)', canSwapWith: 'RPF personnel of same rank only', type: 'Same Cadre Only', ref: 'RPF Rules' },
+  { cadre: 'Nursing / Pharmacist / Lab Tech', canSwapWith: 'Exact same medical post only', type: 'Same Cadre Only', ref: 'RBE 08/2019' },
+  { cadre: 'Level-1 (GP ₹1800: Trackman / Helper / Pointsman-B)', canSwapWith: 'ANY Level-1 (GP ₹1800) post across departments (subject to medical fit & training)', type: 'Cross-Dept Allowed', ref: 'RBE 99/2018 & 67/2025' },
+];
+
+

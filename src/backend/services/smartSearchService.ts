@@ -5,11 +5,13 @@ import {
   ZONE_ALIASES,
   areDivisionsNearby,
   escapeRegex,
+  evaluatePostCadreCompatibility,
   findZoneByDivision,
   getAllZonesForDivision,
   getDivisionProximityRank,
   getNearbyDivisions,
   normalizeDepartment,
+  resolvePostCadre,
   resolvePostAndDepartment,
   sanitizeEmployeeDisplayName,
   type SocialCategory,
@@ -696,6 +698,7 @@ export function computeSmartRouteChains(params: {
   legBPool: SmartChainNode[];
   legCPool: SmartChainNode[];
   department?: string | null;
+  post?: string | null;
   gradePay?: string | null;
   category?: SocialCategory | null;
   maxChains?: number;
@@ -751,9 +754,20 @@ export function computeSmartRouteChains(params: {
 
     for (const c of candidateCs) {
       if (c.id === b.id) continue;
-      // Same department & grade pay required for valid mutual transfer chain
-      if (normalizeDepartment(b.department) !== normalizeDepartment(c.department)) continue;
+      // Same grade pay AND officially compatible post/cadre required for valid mutual transfer chain
       if (String(b.gradePay) !== String(c.gradePay)) continue;
+      const bcCadre = evaluatePostCadreCompatibility(b, c);
+      if (!bcCadre.allowed) continue;
+
+      if (params.post) {
+        const reqSpec = {
+          post: params.post,
+          department: params.department || undefined,
+          gradePay: params.gradePay || String(b.gradePay),
+        };
+        if (!evaluatePostCadreCompatibility(reqSpec, b).allowed) continue;
+        if (!evaluatePostCadreCompatibility(reqSpec, c).allowed) continue;
+      }
 
       const pairKey = `${b.id}|${c.id}`;
       if (seenPairs.has(pairKey)) continue;
@@ -798,7 +812,7 @@ export function computeSmartRouteChains(params: {
           ? 'medium'
           : 'low';
 
-      let score = 94;
+      let score = 94 + bcCadre.scoreDelta;
       if (bPostedNear) score -= 12;
       else if (!bPostedExact) score -= 8;
       if (!bWantsCDiv) score -= 10;
@@ -816,9 +830,15 @@ export function computeSmartRouteChains(params: {
         }
       }
 
+      if (bcCadre.tier === 'level1_rbe99') {
+        categoryWarning = categoryWarning
+          ? `${categoryWarning} • ${bcCadre.ruleRef}`
+          : `Level-1 Cross-Dept (${bcCadre.ruleRef}): confirm destination medical standard.`;
+      }
+
       let finalScore = Math.max(40, Math.min(98, Math.round(score)));
-      // Keep any nearby/zone-only bridge chain honestly inside Yellow (<=82%) so Green (85%+) strictly means Exact 3-Way!
-      if (isNearbyBridge && finalScore > 82) {
+      // Keep any nearby/zone-only OR cross-dept Level-1 bridge chain honestly inside Yellow (<=82%) so Green (85%+) strictly means Exact Same-Cadre 3-Way!
+      if ((isNearbyBridge || bcCadre.tier === 'level1_rbe99') && finalScore > 82) {
         finalScore = 82;
       }
       const quality: 'high' | 'medium' | 'low' =
@@ -1248,11 +1268,28 @@ export async function executeSmartSearch(params: {
     return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
   });
 
-  const exactItems = exactNormalized.slice(0, limit);
+  // Post-filter strictly by official cadre equivalence when a specific post was requested
+  const filteredExact = interpreted.post
+    ? exactNormalized.filter(
+        (item) =>
+          evaluatePostCadreCompatibility(
+            {
+              post: interpreted.post || undefined,
+              department: interpreted.department || undefined,
+              gradePay: interpreted.gradePay || undefined,
+            },
+            item
+          ).allowed
+      )
+    : exactNormalized;
+
+  const exactItems = filteredExact.slice(0, limit);
   const exactTotal =
-    interpreted.direction === 'route' && conflictOverflow.length > 0
-      ? exactNormalized.length
-      : (hrmsTotal || 0) + (poolTotal || 0);
+    interpreted.post
+      ? filteredExact.length
+      : interpreted.direction === 'route' && conflictOverflow.length > 0
+        ? exactNormalized.length
+        : (hrmsTotal || 0) + (poolTotal || 0);
 
   // Direction-Aware & Route-Aware Nearby Discovery
   let nearbyItems: UnifiedListing[] = [];
@@ -1361,8 +1398,24 @@ export async function executeSmartSearch(params: {
       return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
     });
 
-    nearbyItems = combinedNearby.slice(0, 12);
-    nearbyTotal = (nHrmsCount || 0) + (nPoolCount || 0) + conflictOverflow.length;
+    const filteredNearby = interpreted.post
+      ? combinedNearby.filter(
+          (item) =>
+            evaluatePostCadreCompatibility(
+              {
+                post: interpreted.post || undefined,
+                department: interpreted.department || undefined,
+                gradePay: interpreted.gradePay || undefined,
+              },
+              item
+            ).allowed
+        )
+      : combinedNearby;
+
+    nearbyItems = filteredNearby.slice(0, 12);
+    nearbyTotal = interpreted.post
+      ? filteredNearby.length
+      : (nHrmsCount || 0) + (nPoolCount || 0) + conflictOverflow.length;
   }
 
   // Live 3-Way Chain Route Discovery (e.g. Bhavnagar -> Jaipur -> Kota/Ahmedabad -> Bhavnagar)
@@ -1402,7 +1455,17 @@ export async function executeSmartSearch(params: {
         ],
       };
 
-      if (interpreted.department) {
+      const reqCadreInfo = resolvePostCadre(
+        interpreted.post || '',
+        interpreted.department || '',
+        interpreted.gradePay || ''
+      );
+      const allowCrossDeptQuery =
+        interpreted.gradePay === '1800' ||
+        reqCadreInfo.cadreId === 'ALP_RUNNING' ||
+        reqCadreInfo.cadreId === 'CCTC_COMMERCIAL';
+
+      if (interpreted.department && !allowCrossDeptQuery) {
         legBFilter.department = interpreted.department;
         legCFilter.department = interpreted.department;
       }
@@ -1497,6 +1560,7 @@ export async function executeSmartSearch(params: {
         legBPool,
         legCPool,
         department: interpreted.department,
+        post: interpreted.post,
         gradePay: interpreted.gradePay,
         category: interpreted.category,
         maxChains: 6,

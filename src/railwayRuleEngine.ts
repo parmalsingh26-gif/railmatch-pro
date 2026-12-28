@@ -1,5 +1,6 @@
 import {
   MEDICAL_CATEGORIES,
+  evaluatePostCadreCompatibility,
   normalizeDepartment,
   type MedicalCategory,
   type RecruitmentType,
@@ -130,33 +131,56 @@ export class RailwayRuleEngine {
     const postA = userA.currentStatus?.post || userA.initialAppointment?.post || '';
     const postB = userB.currentStatus?.post || userB.initialAppointment?.post || '';
 
-    // 1. Department / Cadre Mapping (IREM Vol-I Para 226)
-    if (!deptA || !deptB || deptA !== deptB) {
+    // 1. Official Post-to-Post Cadre & Department Equivalence (IREM Para 226, RBE 08/2019, 28/2018, 99/2018, 67/2025)
+    const cadreCheck = evaluatePostCadreCompatibility(
+      { post: postA, department: deptA, gradePay: gpA },
+      { post: postB, department: deptB, gradePay: gpB }
+    );
+
+    if (!cadreCheck.allowed) {
       results.push({
         ruleId: 'department',
-        ruleName: 'Department & Cadre Mapping',
+        ruleName: 'Post & Cadre Equivalence',
         passed: false,
         severity: 'block',
-        message: `Cross-department mutual transfer (${deptA || 'Unknown'} vs ${deptB || 'Unknown'}) is not permitted under normal rules. Both employees must belong to the same department and seniority unit.`,
-        rbe_reference: 'IREM Vol-I Para 226',
+        message: cadreCheck.reason,
+        rbe_reference: cadreCheck.ruleRef,
         isWarning: false,
       });
       isEligible = false;
-      score -= 35;
-    } else {
-      const samePost = normalizePostName(postA) === normalizePostName(postB);
+      score -= 45;
+    } else if (cadreCheck.tier === 'level1_rbe99') {
       results.push({
         ruleId: 'department',
-        ruleName: 'Department & Cadre Mapping',
+        ruleName: 'Post & Cadre Equivalence (Level-1)',
         passed: true,
-        severity: samePost ? 'pass' : 'warning',
-        message: samePost
-          ? `Both employees belong to ${deptA} and hold the same post (${postA}).`
-          : `Both belong to ${deptA}, but designations differ (${postA || 'N/A'} vs ${postB || 'N/A'}). Verify with Personnel Branch that both posts belong to the same cadre/seniority unit.`,
-        rbe_reference: 'IREM Vol-I Para 226',
-        isWarning: !samePost,
+        severity: 'warning',
+        message: cadreCheck.reason,
+        rbe_reference: cadreCheck.ruleRef,
+        isWarning: true,
       });
-      if (!samePost) score -= 5;
+      score -= 8;
+    } else if (cadreCheck.tier === 'subtrade_verify') {
+      results.push({
+        ruleId: 'department',
+        ruleName: 'Post & Cadre Equivalence',
+        passed: true,
+        severity: 'warning',
+        message: cadreCheck.reason,
+        rbe_reference: cadreCheck.ruleRef,
+        isWarning: true,
+      });
+      score -= 10;
+    } else {
+      results.push({
+        ruleId: 'department',
+        ruleName: 'Post & Cadre Equivalence',
+        passed: true,
+        severity: 'pass',
+        message: cadreCheck.reason,
+        rbe_reference: cadreCheck.ruleRef,
+        isWarning: false,
+      });
     }
 
     // 2. Pay Level / Grade Pay Alignment
