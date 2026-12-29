@@ -36,7 +36,7 @@ const router = express.Router();
 
 const importLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 200,
+  max: 1000,
   standardHeaders: true,
   legacyHeaders: false,
   message: { message: 'Import rate limit reached. Please wait a few minutes and try again.' },
@@ -293,11 +293,16 @@ router.post('/import', importLimiter, authenticateJWT, requireAdmin, requireDb, 
     const insertOps: any[] = [];
     const refreshOps: any[] = [];
     const batchSeenDedup = new Set<string>();
+    const batchSeenHash = new Set<string>();
     let duplicatesSkipped = 0;
 
     for (const n of normalized) {
       const matchedIdByDedup = existingDedupMap.get(n.dedupKey);
-      const isExisting = existingHashSet.has(n.contentHash) || Boolean(matchedIdByDedup) || batchSeenDedup.has(n.dedupKey);
+      const isExisting =
+        existingHashSet.has(n.contentHash) ||
+        Boolean(matchedIdByDedup) ||
+        batchSeenDedup.has(n.dedupKey) ||
+        batchSeenHash.has(n.contentHash);
 
       if (isExisting) {
         duplicatesSkipped++;
@@ -316,6 +321,7 @@ router.post('/import', importLimiter, authenticateJWT, requireAdmin, requireDb, 
       }
 
       batchSeenDedup.add(n.dedupKey);
+      batchSeenHash.add(n.contentHash);
       insertOps.push({
         updateOne: {
           filter: { contentHash: n.contentHash },
@@ -355,15 +361,31 @@ router.post('/import', importLimiter, authenticateJWT, requireAdmin, requireDb, 
 
     let inserted = 0;
     if (insertOps.length > 0) {
-      const bulkRes = await CommunityPost.bulkWrite(insertOps, { ordered: false });
-      inserted = bulkRes.upsertedCount || 0;
-      duplicatesSkipped += Math.max(0, insertOps.length - inserted);
+      try {
+        const bulkRes = await CommunityPost.bulkWrite(insertOps, { ordered: false });
+        inserted = bulkRes.upsertedCount || 0;
+        duplicatesSkipped += Math.max(0, insertOps.length - inserted);
+      } catch (bulkErr: any) {
+        if (bulkErr?.code === 11000 || bulkErr?.name === 'MongoBulkWriteError') {
+          inserted = Number(bulkErr?.result?.upsertedCount ?? bulkErr?.result?.nUpserted ?? 0);
+          duplicatesSkipped += Math.max(0, insertOps.length - inserted);
+        } else {
+          throw bulkErr;
+        }
+      }
     }
 
     let refreshed = 0;
     if (refreshOps.length > 0) {
-      const refRes = await CommunityPost.bulkWrite(refreshOps, { ordered: false });
-      refreshed = refRes.modifiedCount || 0;
+      try {
+        const refRes = await CommunityPost.bulkWrite(refreshOps, { ordered: false });
+        refreshed = refRes.modifiedCount || 0;
+      } catch (refErr: any) {
+        if (refErr?.code !== 11000 && refErr?.name !== 'MongoBulkWriteError') {
+          throw refErr;
+        }
+        refreshed = Number(refErr?.result?.modifiedCount ?? refErr?.result?.nModified ?? 0);
+      }
     }
 
     await AuditLog.create({

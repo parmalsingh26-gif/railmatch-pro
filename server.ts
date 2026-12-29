@@ -97,7 +97,7 @@ async function startServer() {
 
   // Route-specific body limits for WhatsApp/Telegram export chunk uploads & dedup checks
   const largeJsonParser = express.json({ limit: '25mb' });
-  const mediumJsonParser = express.json({ limit: '5mb' });
+  const mediumJsonParser = express.json({ limit: '15mb' });
   const defaultJsonParser = express.json({ limit: '1mb' });
   app.use((req, res, next) => {
     if (req.path === '/api/community/parse' && req.method === 'POST') {
@@ -122,6 +122,14 @@ async function startServer() {
     legacyHeaders: false,
     message: { message: 'Too many requests. Please wait a moment and try again.' },
     validate: { xForwardedForHeader: false, default: true },
+    skip: (req) => {
+      const target = `${req.path || ''} ${req.originalUrl || ''}`;
+      return (
+        target.includes('/community/parse') ||
+        target.includes('/community/import') ||
+        target.includes('/community/check-existing')
+      );
+    },
   });
 
   const authLimiter = rateLimit({

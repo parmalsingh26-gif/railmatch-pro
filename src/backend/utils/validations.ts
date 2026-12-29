@@ -134,31 +134,139 @@ export const bulkImportSchema = z.object({
 });
 
 export const communityPostItemSchema = z.object({
-  contentHash: z.string().trim().max(128).optional(),
-  dedupKey: z.string().trim().max(128).optional(),
-  source: z.enum(['whatsapp', 'telegram', 'facebook', 'manual']).optional().default('whatsapp'),
-  sourceGroup: z.string().trim().max(120).optional().default('Railway Mutual Group'),
-  senderName: z.string().trim().min(1).max(80).default('Group Member'),
-  contactMobile: z.string().trim().max(15).optional().or(z.literal('')),
-  hrmsId: z.string().trim().max(12).optional().or(z.literal('')),
+  contentHash: z
+    .string()
+    .nullable()
+    .optional()
+    .transform((v) => (v ? String(v).trim().slice(0, 128) : undefined)),
+  dedupKey: z
+    .string()
+    .nullable()
+    .optional()
+    .transform((v) => (v ? String(v).trim().slice(0, 128) : undefined)),
+  source: z
+    .string()
+    .nullable()
+    .optional()
+    .transform((v) =>
+      v && ['whatsapp', 'telegram', 'facebook', 'manual'].includes(v)
+        ? (v as 'whatsapp' | 'telegram' | 'facebook' | 'manual')
+        : 'whatsapp'
+    ),
+  sourceGroup: z
+    .string()
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.trim() ? v.trim().slice(0, 120) : 'Railway Mutual Group')),
+  senderName: z
+    .string()
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.trim() ? v.trim().slice(0, 80) : 'Railway Employee')),
+  contactMobile: z
+    .string()
+    .nullable()
+    .optional()
+    .transform((v) => (v ? String(v).trim().slice(0, 15) : '')),
+  hrmsId: z
+    .string()
+    .nullable()
+    .optional()
+    .transform((v) => (v ? String(v).trim().slice(0, 12) : '')),
   zone: z
     .string()
-    .trim()
-    .max(60)
+    .nullable()
     .optional()
-    .transform((v) => (!v || v.toLowerCase() === 'unspecified' ? 'None' : v)),
-  division: z.string().trim().max(60).optional().default('Unspecified'),
-  station: z.string().trim().max(60).optional().default('Unspecified'),
-  department: z.string().trim().min(1).max(60),
-  post: z.string().trim().max(80).optional().default('Unspecified'),
-  gradePay: z.string().trim().min(1).max(20),
-  category: z.enum(SOCIAL_CATEGORIES).optional().default('UR'),
-  wantedZones: z.array(z.string().trim().max(60)).max(18).optional().default([]),
-  wantedDivisions: z.array(z.string().trim().max(60)).max(20).optional().default([]),
-  wantedStations: z.array(z.string().trim().max(60)).max(20).optional().default([]),
-  rawMessage: z.string().trim().max(2000).optional().default('Imported mutual transfer post'),
-  confidence: z.number().min(0).max(100).optional().default(70),
-  postedAt: z.string().optional(),
+    .transform((v) => {
+      const cleaned = v ? v.trim().slice(0, 60) : '';
+      return !cleaned || cleaned.toLowerCase() === 'unspecified' ? 'None' : cleaned;
+    }),
+  division: z
+    .string()
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.trim() ? v.trim().slice(0, 60) : 'Unspecified')),
+  station: z
+    .string()
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.trim() ? v.trim().slice(0, 60) : 'Unspecified')),
+  department: z
+    .string()
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.trim() ? v.trim().slice(0, 60) : 'Operating (Traffic)')),
+  post: z
+    .string()
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.trim() ? v.trim().slice(0, 80) : 'Unspecified')),
+  gradePay: z
+    .string()
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.trim() ? v.trim().slice(0, 20) : '1800')),
+  category: z
+    .string()
+    .nullable()
+    .optional()
+    .transform((v) => {
+      const upper = String(v || 'UR').toUpperCase().trim();
+      return (SOCIAL_CATEGORIES as readonly string[]).includes(upper)
+        ? (upper as (typeof SOCIAL_CATEGORIES)[number])
+        : 'UR';
+    }),
+  wantedZones: z
+    .array(z.any())
+    .nullable()
+    .optional()
+    .transform((arr) =>
+      Array.isArray(arr)
+        ? arr
+            .map((s) => String(s || '').trim().slice(0, 60))
+            .filter(Boolean)
+            .slice(0, 18)
+        : []
+    ),
+  wantedDivisions: z
+    .array(z.any())
+    .nullable()
+    .optional()
+    .transform((arr) =>
+      Array.isArray(arr)
+        ? arr
+            .map((s) => String(s || '').trim().slice(0, 60))
+            .filter(Boolean)
+            .slice(0, 30)
+        : []
+    ),
+  wantedStations: z
+    .array(z.any())
+    .nullable()
+    .optional()
+    .transform((arr) =>
+      Array.isArray(arr)
+        ? arr
+            .map((s) => String(s || '').trim().slice(0, 60))
+            .filter(Boolean)
+            .slice(0, 30)
+        : []
+    ),
+  rawMessage: z
+    .string()
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.trim() ? v.trim().slice(0, 2000) : 'Imported mutual transfer post')),
+  confidence: z
+    .number()
+    .nullable()
+    .optional()
+    .transform((v) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(100, v)) : 70)),
+  postedAt: z
+    .string()
+    .nullable()
+    .optional()
+    .transform((v) => (v ? String(v) : undefined)),
 });
 
 export const communityImportSchema = z.object({

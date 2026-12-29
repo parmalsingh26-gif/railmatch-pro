@@ -546,9 +546,12 @@ export default function BulkChatImporter({ onImported }: { onImported?: () => vo
     if (!parsedRows) return;
     const selected = parsedRows
       .filter((r) => r.selected)
-      .map(({ selected: _sel, warnings: _w, ...rest }) => ({
+      .map(({ selected: _sel, warnings: _w, isExisting: _ex, ...rest }) => ({
         ...rest,
         zone: !rest.zone || rest.zone === 'Unspecified' ? 'None' : rest.zone,
+        wantedZones: Array.isArray(rest.wantedZones) ? rest.wantedZones.slice(0, 18) : [],
+        wantedDivisions: Array.isArray(rest.wantedDivisions) ? rest.wantedDivisions.slice(0, 30) : [],
+        wantedStations: Array.isArray(rest.wantedStations) ? rest.wantedStations.slice(0, 30) : [],
       }));
 
     if (selected.length === 0) {
@@ -563,32 +566,81 @@ export default function BulkChatImporter({ onImported }: { onImported?: () => vo
 
     let totalInserted = 0;
     let totalDupes = 0;
-    const CHUNK = user?.role === 'admin' ? 250 : 50;
+    let totalRefreshed = 0;
+    let failedBatches = 0;
+    let firstError = '';
+    const failedRowHashes = new Set<string>();
+    const CHUNK = user?.role === 'admin' ? 500 : 50;
+    const totalBatches = Math.ceil(selected.length / CHUNK);
 
     try {
       for (let i = 0; i < selected.length; i += CHUNK) {
+        const batchNum = Math.floor(i / CHUNK) + 1;
         const chunk = selected.slice(i, i + CHUNK);
-        setProgressLabel(`Imported ${i} / ${selected.length} posts...`);
-        const { ok, data } = await apiFetch('/api/community/import', {
-          method: 'POST',
-          timeoutMs: 60_000,
-          body: JSON.stringify({ posts: chunk, refreshExisting }),
-        });
-        if (!ok) {
-          setError(data?.message || `Import stopped at item ${i + 1}.`);
-          break;
+        setProgressLabel(
+          `Importing batch ${batchNum} / ${totalBatches} — ${totalInserted.toLocaleString()} inserted, ${totalDupes.toLocaleString()} dupes skipped...`
+        );
+
+        let res = { ok: false, status: 0, data: null as any };
+        for (let attempt = 0; attempt < 3; attempt++) {
+          res = await apiFetch('/api/community/import', {
+            method: 'POST',
+            timeoutMs: 90_000,
+            body: JSON.stringify({ posts: chunk, refreshExisting }),
+          });
+          if (res.ok) break;
+          const retryable = res.status === 0 || res.status === 429 || res.status >= 500;
+          if (!retryable || attempt === 2) break;
+          setProgressLabel(
+            `Batch ${batchNum} busy (HTTP ${res.status || 'timeout'}) — retrying (${attempt + 1}/2)...`
+          );
+          await new Promise((r) => setTimeout(r, (attempt + 1) * 1500));
         }
-        totalInserted += Number(data?.inserted) || 0;
-        totalDupes += Number(data?.duplicatesSkipped) || 0;
+
+        if (!res.ok) {
+          const msg = res.data?.message || `HTTP ${res.status || 'network error'}`;
+          if (!firstError) firstError = `Batch ${batchNum} (rows ${i + 1}–${i + chunk.length}): ${msg}`;
+          if (res.status === 401 || res.status === 403) {
+            setError(`Import stopped due to auth error: ${msg}`);
+            for (let k = i; k < selected.length; k++) {
+              failedRowHashes.add(selected[k].contentHash);
+            }
+            failedBatches++;
+            break;
+          }
+          failedBatches++;
+          for (const row of chunk) failedRowHashes.add(row.contentHash);
+          setProgress({ current: Math.min(selected.length, i + chunk.length), total: selected.length });
+          continue;
+        }
+
+        totalInserted += Number(res.data?.inserted) || 0;
+        totalDupes += Number(res.data?.duplicatesSkipped) || 0;
+        totalRefreshed += Number(res.data?.refreshed) || 0;
         setProgress({ current: Math.min(selected.length, i + chunk.length), total: selected.length });
       }
 
-      if (totalInserted > 0 || totalDupes > 0) {
+      if (failedBatches === 0) {
         setSuccess(
-          `Done! Imported ${totalInserted.toLocaleString()} new post(s) into searchable database (${totalDupes.toLocaleString()} existing/duplicate(s) skipped).`
+          `Done! Imported ${totalInserted.toLocaleString()} new post(s) into searchable database (${totalDupes.toLocaleString()} existing/duplicate(s) skipped${totalRefreshed > 0 ? `, ${totalRefreshed.toLocaleString()} refreshed` : ''}).`
         );
         clearLoadedContent();
         setCustomSinceIso(null);
+        loadCheckpoints();
+        onImported?.();
+      } else {
+        setSuccess(
+          totalInserted > 0 || totalDupes > 0
+            ? `Imported ${totalInserted.toLocaleString()} new post(s) (${totalDupes.toLocaleString()} dupes skipped).`
+            : ''
+        );
+        setError(
+          `${failedBatches} batch(es) failed (${failedRowHashes.size.toLocaleString()} row(s) kept below to retry). First error: ${firstError}`
+        );
+        setParsedRows((prev) =>
+          prev ? prev.filter((r) => failedRowHashes.has(r.contentHash)).map((r) => ({ ...r, selected: true })) : null
+        );
+        setPreviewPage(1);
         loadCheckpoints();
         onImported?.();
       }
