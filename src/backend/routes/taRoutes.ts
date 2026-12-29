@@ -15,6 +15,7 @@ import {
   extractTaAndContingencyWithAI,
   lookupTrainStatus,
   normalizeBillFormat,
+  recomputeTaBillFromTimestamps,
   snapshotForHistory,
   type ContingencyRow,
   type ProfilePayload,
@@ -153,6 +154,29 @@ router.post(
     }
   }
 );
+
+// POST /api/ta/recalculate — Deterministically recompute HQ absence hours, TA% & amounts from timestamps
+router.post('/recalculate', optionalAuth, (req: AuthRequest, res: Response) => {
+  try {
+    const body = req.body || {};
+    const profile: ProfilePayload = body.profile || {};
+    const taRows = (Array.isArray(body.taRows) ? body.taRows : []) as TABillRow[];
+    const contingencyRows = (Array.isArray(body.contingencyRows) ? body.contingencyRows : []) as ContingencyRow[];
+    const recomputedTaRows = recomputeTaBillFromTimestamps(taRows, profile);
+    const summary = calculateAuthoritativeBillSummary({
+      profile,
+      taRows: recomputedTaRows,
+      contingencyRows,
+      eligibleJourneyExpenses: body.eligibleJourneyExpenses,
+      taAdvance: body.taAdvance,
+      previousPayments: body.previousPayments,
+      otherAdjustments: body.otherAdjustments,
+    });
+    return res.json({ taRows: recomputedTaRows, summary });
+  } catch (err: any) {
+    return res.status(400).json({ message: err?.message || 'Recalculation failed.' });
+  }
+});
 
 // POST /api/ta/validate — Single authoritative calculation, rule metadata & validation endpoint
 router.post('/validate', optionalAuth, (req: AuthRequest, res: Response) => {

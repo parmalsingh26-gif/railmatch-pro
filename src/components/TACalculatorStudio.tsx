@@ -121,8 +121,10 @@ function getRateForLevel(level: string): number {
 }
 
 function inrWordsSimple(num: number): string {
-  const n = Math.round(Math.abs(Number(num) || 0));
-  if (n === 0) return 'Zero Only';
+  const rounded = Math.round((Math.abs(Number(num) || 0) + Number.EPSILON) * 100) / 100;
+  const rupees = Math.floor(rounded);
+  const paise = Math.round((rounded - rupees) * 100);
+  if (rupees === 0 && paise === 0) return 'Zero Only';
   const ones = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
   const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
   const two = (x: number) => (x === 0 ? '' : x < 20 ? ones[x] : `${tens[Math.floor(x / 10)]}${x % 10 ? ` ${ones[x % 10]}` : ''}`);
@@ -131,13 +133,18 @@ function inrWordsSimple(num: number): string {
     const r = x % 100;
     return `${h ? `${ones[h]} Hundred` : ''}${h && r ? ' ' : ''}${two(r)}`;
   };
-  let rem = n;
-  const out: string[] = [];
-  const cr = Math.floor(rem / 10000000); rem %= 10000000; if (cr) out.push(`${two(cr)} Crore`);
-  const lk = Math.floor(rem / 100000); rem %= 100000; if (lk) out.push(`${two(lk)} Lakh`);
-  const th = Math.floor(rem / 1000); rem %= 1000; if (th) out.push(`${two(th)} Thousand`);
-  if (rem) out.push(three(rem));
-  return `${out.join(' ').trim()} Only`;
+  const intWords = (val: number) => {
+    let rem = val;
+    const out: string[] = [];
+    const cr = Math.floor(rem / 10000000); rem %= 10000000; if (cr) out.push(`${two(cr)} Crore`);
+    const lk = Math.floor(rem / 100000); rem %= 100000; if (lk) out.push(`${two(lk)} Lakh`);
+    const th = Math.floor(rem / 1000); rem %= 1000; if (th) out.push(`${two(th)} Thousand`);
+    if (rem) out.push(three(rem));
+    return out.join(' ').trim();
+  };
+  if (paise === 0) return `${intWords(rupees)} Only`;
+  if (rupees === 0) return `${two(paise)} Paise Only`;
+  return `${intWords(rupees)} Rupees and ${two(paise)} Paise Only`;
 }
 
 function currentMonthYear(): string {
@@ -892,20 +899,42 @@ export default function TACalculatorStudio({
 
                     {/* Editable TA Bill Table */}
                     <div className="rounded-2xl border border-[#0A2E2E]/12 dark:border-white/10 overflow-hidden bg-white dark:bg-[#0f1616]">
-                      <div className="px-4 py-2.5 bg-[#0A2E2E] text-white flex items-center justify-between">
+                      <div className="px-4 py-2.5 bg-[#0A2E2E] text-white flex items-center justify-between gap-2 flex-wrap">
                         <span className="text-xs font-bold uppercase tracking-wider">TA Bill Rows ({taRows.length})</span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setTaRows((p) => [
-                              ...p,
-                              { date: '', trainNo: '', departureTime: '-', arrivalTime: '-', from: '', to: '', absenceHours: 0, baseRate, taPercentage: '100%', amount: baseRate, objectOfJourney: '' },
-                            ])
-                          }
-                          className="inline-flex items-center gap-1 text-[11px] font-bold bg-white/15 hover:bg-white/25 px-2.5 py-1 rounded-lg cursor-pointer"
-                        >
-                          <Plus size={12} /> Add Row
-                        </button>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const { ok, data } = await apiFetch('/api/ta/recalculate', {
+                                method: 'POST',
+                                body: JSON.stringify({ profile, taRows, contingencyRows: contRows, taAdvance, previousPayments }),
+                              });
+                              if (ok && Array.isArray(data?.taRows)) {
+                                setTaRows(data.taRows);
+                                if (data.summary) setServerSummary(data.summary);
+                                toast.success('TA hours, % & amounts recalculated from actual HQ absence!');
+                              } else {
+                                toast.error(data?.message || 'Could not recalculate TA rows.');
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 text-[11px] font-bold bg-emerald-600/80 hover:bg-emerald-600 px-2.5 py-1 rounded-lg cursor-pointer"
+                            title="Recompute HQ absence hours & TA% deterministically from timestamps"
+                          >
+                            <Sparkles size={11} /> Recalculate TA%
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setTaRows((p) => [
+                                ...p,
+                                { date: '', trainNo: '', departureTime: '-', arrivalTime: '-', from: '', to: '', absenceHours: 0, baseRate, taPercentage: '100%', amount: baseRate, objectOfJourney: '' },
+                              ])
+                            }
+                            className="inline-flex items-center gap-1 text-[11px] font-bold bg-white/15 hover:bg-white/25 px-2.5 py-1 rounded-lg cursor-pointer"
+                          >
+                            <Plus size={12} /> Add Row
+                          </button>
+                        </div>
                       </div>
                       <div className="overflow-x-auto">
                         <table className="w-full text-xs">

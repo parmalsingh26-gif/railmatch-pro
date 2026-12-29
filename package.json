@@ -13,7 +13,8 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test:ta": "tsx scripts/test-ta-engine.ts"
+    "test:ta": "tsx scripts/test-ta-engine.ts",
+    "test:ta30": "tsx scripts/test-ta-30-scenarios.ts"
   },
   "dependencies": {
     "@google/genai": "^2.16.0",

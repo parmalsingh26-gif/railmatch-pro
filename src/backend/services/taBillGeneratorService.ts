@@ -10,6 +10,7 @@ import {
   validateBillMonthAlignment,
   validateContingencyItems,
   OFFICIAL_TA_RULE_TABLES,
+  recomputeTaBillFromTimestamps,
   getDailyTaBaseRate as engineGetDailyTaBaseRate,
   type AuthoritativeBillSummary,
 } from './taCalculationEngine';
@@ -21,6 +22,7 @@ export {
   validateBillMonthAlignment,
   validateContingencyItems,
   OFFICIAL_TA_RULE_TABLES,
+  recomputeTaBillFromTimestamps,
   type AuthoritativeBillSummary,
 };
 
@@ -46,6 +48,7 @@ export interface ProfilePayload {
 
 export interface TABillRow {
   date?: string;
+  arrivalDate?: string;
   trainNo?: string;
   departureTime?: string;
   arrivalTime?: string;
@@ -1473,10 +1476,12 @@ USER PROFILE:
 - LEAVE (CL/RH/Sick): 0%.
 
 3. OBJECT OF JOURNEY: extract concise official purpose from documents/text for each row.
-4. CONTINGENCY / ROAD MILEAGE:
+4. NEVER FABRICATE TRAIN NUMBERS: if the user did not state a train number, output "-" (NEVER invent "EX-01", "12345", or placeholders).
+5. ALWAYS INCLUDE arrivalDate (DD/MM/YYYY) for every travel row (same as departure date for same-day journeys, next day for overnight arrivals). NEVER invent "23:59" as arrival/departure.
+6. CONTINGENCY / ROAD MILEAGE:
 - Auto-rickshaw / scooter / bike → ₹15/km (or actual flat fare if stated)
 - Car / taxi → ₹30/km (or actual flat fare if stated)
-- Separate train/flight journeys into ta_bill and local conveyance (auto/bus/taxi/receipts) into contingency_bill.`;
+- Separate train/flight journeys into ta_bill and local conveyance (auto/bus/taxi/receipts) / fixed office expenses (printing/stationery/postage) into contingency_bill.`;
 }
 
 export async function extractTaAndContingencyWithAI(params: {
@@ -1511,8 +1516,9 @@ export async function extractTaAndContingencyWithAI(params: {
         items: {
           type: Type.OBJECT,
           properties: {
-            date: { type: Type.STRING, description: 'DD/MM/YYYY' },
-            trainNo: { type: Type.STRING },
+            date: { type: Type.STRING, description: 'Departure date DD/MM/YYYY' },
+            arrivalDate: { type: Type.STRING, description: 'Actual arrival date DD/MM/YYYY' },
+            trainNo: { type: Type.STRING, description: "Actual train number or '-' if not specified (never invent EX-01)" },
             departureTime: { type: Type.STRING, description: "HH:MM or exactly '-' for midnight split / halt" },
             arrivalTime: { type: Type.STRING, description: "HH:MM or exactly '-' for midnight split / halt" },
             from: { type: Type.STRING, description: "Station name or 'Night Stay @ X' or '-'" },
@@ -1584,7 +1590,7 @@ export async function extractTaAndContingencyWithAI(params: {
   };
 
   const rawTa = Array.isArray(travelData.ta_bill) ? travelData.ta_bill : [];
-  const taBill = sanitizeTaBillRows(
+  const sanitizedTa = sanitizeTaBillRows(
     rawTa.map((r: any) => ({
       ...r,
       amount: toNumber(r?.amount),
@@ -1592,6 +1598,8 @@ export async function extractTaAndContingencyWithAI(params: {
       absenceHours: toNumber(r?.absenceHours),
     }))
   );
+  // Deterministically recompute calendar-day HQ absence hours, TA%, and amounts from actual timestamps!
+  const taBill = recomputeTaBillFromTimestamps(sanitizedTa, params.profile);
 
   const rawCont = Array.isArray(travelData.contingency_bill) ? travelData.contingency_bill : [];
   const contingencyBill = normalizeContingencyRows(
