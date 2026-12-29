@@ -1006,8 +1006,8 @@ export default function TACalculatorStudio({
                                 <td className="p-1"><input value={row.date} onChange={(e) => setContRows((p) => p.map((x, i) => (i === idx ? { ...x, date: e.target.value } : x)))} className="w-24 px-1.5 py-1 rounded border border-transparent hover:border-orange-300 bg-transparent outline-none" /></td>
                                 <td className="p-1"><input value={row.particulars} onChange={(e) => setContRows((p) => p.map((x, i) => (i === idx ? { ...x, particulars: e.target.value } : x)))} className="w-full px-1.5 py-1 rounded border border-transparent hover:border-orange-300 bg-transparent outline-none" /></td>
                                 <td className="p-1">
-                                  <select value={row.category || ''} onChange={(e) => setContRows((p) => p.map((x, i) => (i === idx ? { ...x, category: (e.target.value || undefined) as any } : x)))} className="text-[11px] bg-transparent border border-transparent hover:border-orange-300 rounded px-1 py-1 outline-none">
-                                    <option value="">Auto</option>
+                                  <select value={row.category || ''} onChange={(e) => setContRows((p) => p.map((x, i) => (i === idx ? { ...x, category: (e.target.value || undefined) as any } : x)))} className="text-[11px] bg-transparent border border-transparent hover:border-orange-300 rounded px-1 py-1 outline-none" title="Expense category (fixed office items do not require KM/Rate)">
+                                    <option value="">Auto-detect</option>
                                     <option value="local_conveyance">Conveyance</option>
                                     <option value="fixed_office">Office (Fixed)</option>
                                     <option value="lodging">Lodging</option>

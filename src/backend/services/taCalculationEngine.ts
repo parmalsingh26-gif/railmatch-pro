@@ -1830,15 +1830,29 @@ export interface RecomputableTaRow {
  */
 export function recomputeTaBillFromTimestamps<T extends RecomputableTaRow>(
   rawRows: T[],
-  profile?: { headquarter?: string; payLevel?: string }
+  profile?: { headquarter?: string; payLevel?: string },
+  options?: { sourceText?: string; hasAttachments?: boolean }
 ): T[] {
   if (!Array.isArray(rawRows) || rawRows.length === 0) return [];
 
   const hqNorm = normStation(profile?.headquarter);
-  // Clone and clean fake placeholder train numbers like EX-01 or stray quotes
+  const srcCompact = options?.sourceText ? options.sourceText.toLowerCase().replace(/\s+/g, '') : '';
+  const dummyTrainRe = /^(?:EX-\d+|12345|12346|00000|11111|99999|T\d+|TRAIN\d*)$/i;
+
+  // Clone and clean stray quotes + dummy/hallucinated train numbers
   const rows: T[] = rawRows.map((r) => {
     const trainStr = String(r.trainNo || '').replace(/["'`\\]+/g, '').trim();
-    const cleanedTrain = !trainStr || /^EX-\d+$/i.test(trainStr) ? '-' : trainStr;
+    let cleanedTrain = trainStr;
+    if (!cleanedTrain || cleanedTrain === '-' || dummyTrainRe.test(cleanedTrain)) {
+      cleanedTrain = '-';
+    } else if (!options?.hasAttachments && srcCompact) {
+      const candidate = cleanedTrain.toLowerCase().replace(/\s+/g, '');
+      const digitsOnly = candidate.replace(/\D/g, '');
+      const foundInSource = srcCompact.includes(candidate) || (digitsOnly.length >= 4 && srcCompact.includes(digitsOnly));
+      if (!foundInSource) {
+        cleanedTrain = '-';
+      }
+    }
     return { ...r, trainNo: cleanedTrain };
   });
 
@@ -1860,6 +1874,7 @@ export function recomputeTaBillFromTimestamps<T extends RecomputableTaRow>(
     arrMin: number;
     depDateIso: string;
     arrDateIso: string;
+    isSplitEnd: boolean;
   }
 
   const timed: TimedRow[] = [];
@@ -1868,16 +1883,75 @@ export function recomputeTaBillFromTimestamps<T extends RecomputableTaRow>(
   rows.forEach((r, idx) => {
     if (isPureHaltRow(r)) {
       untouchedHaltIndices.add(idx);
+      // Recompute pure halt row amount from payLevel/date rule when percentage is present
+      const pctMatch = String(r.taPercentage || '').match(/(\d+(?:\.\d+)?)\s*%/);
+      const parsedDate = parseIndiaDate(r.date);
+      if (pctMatch && parsedDate) {
+        const pctNum = parseFloat(pctMatch[1]);
+        const lvl = extractPayLevelNumber(profile?.payLevel);
+        const rule = resolveTaRuleForDate(parsedDate.iso);
+        const rate = rule && lvl ? rule.payLevelDailyRates[lvl] : undefined;
+        if (rate !== undefined && Number.isFinite(pctNum)) {
+          const isLeave = /(leave|\bcl\b|\bsick\b)/i.test(String(r.from || ''));
+          rows[idx] = {
+            ...r,
+            baseRate: rate,
+            amount: isLeave || pctNum === 0 ? 0 : round2(rate * (pctNum / 100)),
+          };
+        }
+      }
       return;
     }
+
     const depDate = parseIndiaDate(r.date);
     const arrDate = parseIndiaDate(r.arrivalDate || r.date);
-    const depTime = parseIndiaTime(r.departureTime);
-    const arrTime = parseIndiaTime(r.arrivalTime);
-    if (!depDate || depTime === null || !arrDate || arrTime === null) return;
+    const depTimeRaw = String(r.departureTime || '').trim();
+    const arrTimeRaw = String(r.arrivalTime || '').trim();
+    const depTime = parseIndiaTime(depTimeRaw);
+    const arrTime = parseIndiaTime(arrTimeRaw);
 
-    const depMin = toIstEpochMinutes(depDate.iso, String(r.departureTime));
-    const arrMin = toIstEpochMinutes(arrDate.iso, String(r.arrivalTime));
+    if (!depDate) return;
+
+    // Midnight-split start leg: "22:40" -> "-" (internal day boundary at 24:00, never writing 23:59)
+    if (depTime !== null && (arrTimeRaw === '-' || arrTime === null)) {
+      const depMin = toIstEpochMinutes(depDate.iso, depTimeRaw);
+      const dayEndMin = toIstEpochMinutes(depDate.iso, '00:00')! + MINUTES_PER_DAY;
+      if (depMin !== null && dayEndMin > depMin) {
+        timed.push({
+          idx,
+          row: r,
+          depMin,
+          arrMin: dayEndMin,
+          depDateIso: depDate.iso,
+          arrDateIso: depDate.iso,
+          isSplitEnd: false,
+        });
+      }
+      return;
+    }
+
+    // Midnight-split end leg: "-" -> "04:20" (internal day start at 00:00)
+    if ((depTimeRaw === '-' || depTime === null) && arrTime !== null && arrDate) {
+      const dayStartMin = toIstEpochMinutes(arrDate.iso, '00:00');
+      const arrMin = toIstEpochMinutes(arrDate.iso, arrTimeRaw);
+      if (dayStartMin !== null && arrMin !== null && arrMin >= dayStartMin) {
+        timed.push({
+          idx,
+          row: r,
+          depMin: dayStartMin,
+          arrMin,
+          depDateIso: arrDate.iso,
+          arrDateIso: arrDate.iso,
+          isSplitEnd: true,
+        });
+      }
+      return;
+    }
+
+    if (depTime === null || !arrDate || arrTime === null) return;
+
+    const depMin = toIstEpochMinutes(depDate.iso, depTimeRaw);
+    const arrMin = toIstEpochMinutes(arrDate.iso, arrTimeRaw);
     if (depMin === null || arrMin === null || arrMin < depMin) return;
 
     timed.push({
@@ -1887,6 +1961,7 @@ export function recomputeTaBillFromTimestamps<T extends RecomputableTaRow>(
       arrMin,
       depDateIso: depDate.iso,
       arrDateIso: arrDate.iso,
+      isSplitEnd: false,
     });
   });
 
@@ -1907,7 +1982,7 @@ export function recomputeTaBillFromTimestamps<T extends RecomputableTaRow>(
     const prev = curTrip[curTrip.length - 1];
     const prevToHq = hqNorm ? normStation(prev.row.to) === hqNorm : false;
     const curFromHq = hqNorm ? normStation(t.row.from) === hqNorm : false;
-    if (prevToHq && curFromHq) {
+    if (prevToHq && curFromHq && !t.isSplitEnd) {
       trips.push(curTrip);
       curTrip = [t];
     } else {
@@ -1934,7 +2009,6 @@ export function recomputeTaBillFromTimestamps<T extends RecomputableTaRow>(
     const tripEnd = trip[trip.length - 1].arrMin;
     if (tripEnd <= tripStart) continue;
 
-    // Exclude explicitly private/leave legs from DA coverage
     const tripSegs = splitJourneyIntoCalendarDays(tripStart, tripEnd);
     for (const seg of tripSegs) {
       const list = dayIntervals.get(seg.dateIso) || [];
@@ -1948,14 +2022,12 @@ export function recomputeTaBillFromTimestamps<T extends RecomputableTaRow>(
         freeLodging: false,
         lastRowIdx: trip[trip.length - 1].idx,
       };
-      // Find matching rows on this date to determine flags & final leg index
       const rowsOnDay = trip.filter((tr) => tr.arrDateIso === seg.dateIso || tr.depDateIso === seg.dateIso);
       const activeRows = rowsOnDay.length > 0 ? rowsOnDay : trip;
       prevMeta.within8Km = prevMeta.within8Km && activeRows.every((x) => Boolean(x.row.within8Km));
       prevMeta.onLeave = prevMeta.onLeave && activeRows.every((x) => Boolean(x.row.onLeave || x.row.isPrivate));
       prevMeta.freeBoarding = prevMeta.freeBoarding || activeRows.some((x) => Boolean(x.row.freeBoarding));
       prevMeta.freeLodging = prevMeta.freeLodging || activeRows.some((x) => Boolean(x.row.freeLodging));
-      // Pick the latest arriving row on this calendar day to hold the day's DA
       const endingOnDay = trip.filter((tr) => tr.arrDateIso === seg.dateIso);
       if (endingOnDay.length > 0) {
         prevMeta.lastRowIdx = endingOnDay[endingOnDay.length - 1].idx;
@@ -1980,7 +2052,6 @@ export function recomputeTaBillFromTimestamps<T extends RecomputableTaRow>(
   for (const [dateIso, intervals] of dayIntervals.entries()) {
     const meta = dayMeta.get(dateIso);
     if (!meta) continue;
-    // Skip dates already covered by a pure halt row
     const hasPureHaltOnDate = Array.from(untouchedHaltIndices).some(
       (hi) => parseIndiaDate(rows[hi].date)?.iso === dateIso
     );
