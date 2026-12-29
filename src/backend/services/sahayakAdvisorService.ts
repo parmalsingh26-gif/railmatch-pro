@@ -694,6 +694,7 @@ export async function buildSahayakResponse(params: {
 
   // 2. Detect intents in parallel
   const wantsTaStudio = /\b(ta\s*bill|travelling\s*allowance|traveling\s*allowance|contingency|ga[\s-]?31|da\s*rate|tour\s*bill|conveyance\s*bill|wr\s*ta)\b/i.test(qLower);
+  const wantsOfficeLetters = /(office\s*letter|letter\s*likh|letter\s*draft|draft\s*(?:a\s*)?letter|memo\s*draft|office\s*note|d\.?o\.?\s*letter|circular\s*draft|application\s*draft|scan\s*letter|letterhead|rajbhasha|पत्र\s*लिख|ऑफिस\s*लेटर|मेमो\s*लिख|ऑफिस\s*नोट)/i.test(qLower);
   const wantsMyMatches = /(mera|mere|my)\s*(match|route|chain|partner|transfer)|mere liye|for me/i.test(qLower);
   const wantsForms = /(annexure|proforma|pdf|download\s*form|affidavit|noc\s*form|relieving|joining\s*report|undertaking|cover\s*letter|format|12\s*form)/i.test(qLower);
   const wantsCalculator = /(seniority|वरिष्ठ|pay\s*protection|basic\s*pay|salary|reversion|para\s*310|calculate|calculator|kitna\s*loss|kitna\s*fayda|loss|fayda)/i.test(qLower);
@@ -713,6 +714,22 @@ export async function buildSahayakResponse(params: {
         ? ['मेरे मैच दिखाओ', 'Joint Annexure-A PDF कैसे बनाएं?', 'HRMS से apply करने का प्रोसेस']
         : ['Jaipur ALP matches & full plan', 'Joint Annexure-A PDF format', 'Full HRMS apply process & PDFs'],
       source: 'ta-studio-guide',
+    });
+  }
+
+  if (wantsOfficeLetters) {
+    return finish({
+      reply: hi
+        ? '### रेलवे ऑफिस लेटर व मेमो स्टूडियो (हिन्दी / English / Bilingual)\n• **फॉर्मेट्स:** Official Letter, Memo, Office Note, Proposal, Office Order, Circular व D.O. Letter\n• **18 ज़ोन लेटरहेड:** हिन्दी + अंग्रेज़ी द्विभाषी राजभाषा लेटरहेड और कस्टम लोगो/वॉटरमार्क\n• **स्मार्ट स्कैन:** पुराने लेटर या PDF की फोटो अपलोड कर **Auto-Reply** या **Office Note** तुरंत तैयार करें\n• **एक्सपोर्ट:** सीधा A4 प्रिंट, **Searchable PDF** और संपादन योग्य **Word (.docx)** डाउनलोड करें!'
+        : '### Indian Railways Office Letter Studio (English / Hindi / Bilingual)\n• **Formats:** Official Letter, Memo, Office Note, Proposal, Office Order, Circular & D.O. Letter\n• **18 Zones Letterhead:** Bilingual Rajbhasha Hindi + English headers with optional logo & watermark\n• **Scan-to-Reply:** Upload a JPG, PNG, or PDF letter to extract text & draft an instant Auto-Reply or Office Note\n• **Exports:** Print exact A4, download **Searchable PDF** or editable **Word (.docx)**, and save your Officer Signature Bank!',
+      actions: [
+        { label: hi ? 'ऑफिस लेटर स्टूडियो खोलें' : 'Open Office Letter Studio', action: 'navigate', target: 'office-letters' },
+        { label: hi ? 'TA बिल स्टूडियो खोलें' : 'Open TA Bill Studio', action: 'navigate', target: 'ta-studio' },
+      ],
+      followUps: hi
+        ? ['TA बिल कैसे बनाएं?', 'Joint Annexure-A PDF कैसे बनाएं?', 'मेरे म्यूचुअल मैच दिखाओ']
+        : ['Jaipur ALP matches & full plan', 'How to calculate TA bill?', '12 Mutual Transfer PDF forms'],
+      source: 'office-letters-guide',
     });
   }
 

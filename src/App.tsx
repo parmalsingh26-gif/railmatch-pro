@@ -32,6 +32,7 @@ import {
   ChevronDown,
   Calculator,
   FileSpreadsheet,
+  FilePenLine,
 } from 'lucide-react';
 import type { TransferCardData } from './components/TransferCard';
 import ExploreHome from './components/ExploreHome';
@@ -68,6 +69,7 @@ const ArchitectureDocs = lazy(() => import('./components/ArchitectureDocs'));
 const LegalPages = lazy(() => import('./components/LegalPages'));
 const SeniorityPayCalculator = lazy(() => import('./components/SeniorityPayCalculator'));
 const TACalculatorStudio = lazy(() => import('./components/TACalculatorStudio'));
+const OfficeLetterStudio = lazy(() => import('./components/OfficeLetterStudio'));
 const ListingDetailView = lazy(() => import('./components/ListingDetailView'));
 
 function resolveSeoPath(pathname: string): {
@@ -343,6 +345,7 @@ function AppContent() {
     { id: 'heatmap', label: lang === 'hi' ? 'ज़ोन विश्लेषण' : 'Zone Analytics', icon: BarChart3 },
     { id: 'forms', label: lang === 'hi' ? 'आवेदन व प्रपत्र (PDF)' : 'Forms & Proformas (PDF)', icon: FileCheck2 },
     { id: 'ta-studio', label: lang === 'hi' ? 'TA & Contingency बिल स्टूडियो' : 'TA & Contingency Studio', icon: FileSpreadsheet },
+    { id: 'office-letters', label: lang === 'hi' ? 'ऑफिस लेटर व मेमो स्टूडियो' : 'Office Letter Studio', icon: FilePenLine },
     { id: 'calculator', label: lang === 'hi' ? 'वरिष्ठता व वेतन कैलकुलेटर' : 'Seniority & Pay Calc', icon: Calculator },
     { id: 'rules', label: lang === 'hi' ? 'पात्रता जांच' : 'Eligibility Checker', icon: ShieldCheck },
     { id: 'guide', label: lang === 'hi' ? 'नियम मार्गदर्शिका' : 'Rule Guide (IREM)', icon: BookOpen },
@@ -467,7 +470,7 @@ function AppContent() {
                     key={item.id}
                     onClick={() => handleNavigate(item.id)}
                     className={cn(
-                      'relative px-3 py-1.5 rounded-full text-[12.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap',
+                      'relative px-2.5 2xl:px-3 py-1.5 rounded-full text-[12px] 2xl:text-[12.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap',
                       active
                         ? 'text-[#0A2E2E] dark:text-teal-200'
                         : 'text-[#5C625F] dark:text-[#98A29E] hover:text-[#0A2E2E] dark:hover:text-white'
@@ -484,19 +487,32 @@ function AppContent() {
                   </button>
                 );
               })}
-              <span className="mx-1.5 h-5 w-px bg-[#0A2E2E]/12 dark:bg-white/15 shrink-0" aria-hidden="true" />
+              <span className="mx-1 h-5 w-px bg-[#0A2E2E]/12 dark:bg-white/15 shrink-0" aria-hidden="true" />
               <button
                 type="button"
                 onClick={() => handleNavigate('ta-studio')}
                 className={cn(
-                  'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] font-bold transition-all cursor-pointer whitespace-nowrap border',
+                  'inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11.5px] font-bold transition-all cursor-pointer whitespace-nowrap border',
                   activeTab === 'ta-studio'
-                    ? 'bg-[#0A2E2E] text-[#FBF8F3] border-[#0A2E2E] shadow-sm dark:bg-teal-500 dark:text-[#061D1D]'
+                    ? 'bg-[#C85A26] text-white border-[#C85A26] shadow-sm'
                     : 'bg-[#FAEBE2]/85 text-[#9A3F16] border-[#C85A26]/25 hover:bg-[#F5DCCD] dark:bg-amber-950/50 dark:text-amber-200 dark:border-amber-700/40'
                 )}
               >
-                <FileSpreadsheet size={13} />
-                <span>{lang === 'hi' ? 'TA बिल' : 'TA & Contingency'}</span>
+                <FileSpreadsheet size={12.5} />
+                <span>{lang === 'hi' ? 'TA बिल' : 'TA Bill'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleNavigate('office-letters')}
+                className={cn(
+                  'inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11.5px] font-bold transition-all cursor-pointer whitespace-nowrap border',
+                  activeTab === 'office-letters'
+                    ? 'bg-[#0A2E2E] text-[#FBF8F3] border-[#0A2E2E] shadow-sm dark:bg-teal-500 dark:text-[#061D1D]'
+                    : 'bg-[#E4F2ED]/90 text-[#0A2E2E] border-[#0D6B5E]/25 hover:bg-[#d2e9e0] dark:bg-teal-950/50 dark:text-teal-200 dark:border-teal-700/40'
+                )}
+              >
+                <FilePenLine size={12.5} />
+                <span>{lang === 'hi' ? 'लेटर' : 'Office Letters'}</span>
               </button>
             </nav>
 
@@ -894,6 +910,14 @@ function AppContent() {
                         lang={lang}
                       />
                     )}
+                    {activeTab === 'office-letters' && (
+                      <OfficeLetterStudio
+                        onBackToMutual={() => handleNavigate('explore')}
+                        onOpenTAStudio={() => handleNavigate('ta-studio')}
+                        onRequireAuth={openAuth}
+                        lang={lang}
+                      />
+                    )}
                     {activeTab === 'listing' && activeListingId && (
                       <ListingDetailView
                         listingId={activeListingId}
@@ -947,6 +971,7 @@ function AppContent() {
                   { label: 'Live Zone Analytics', href: '/zone-analytics', tab: 'heatmap' },
                   { label: 'Forms & Annexure-A PDF', href: '/forms-proforma', tab: 'forms' },
                   { label: 'TA & Contingency Bill Studio', href: '/ta-calculator', tab: 'ta-studio' },
+                  { label: 'Office Letter & Memo Studio', href: '/office-letters', tab: 'office-letters' },
                   { label: 'Seniority & Pay Calculator', href: '/calculator', tab: 'calculator' },
                   { label: 'IREM Para 226 Rules', href: '/irem-rules', tab: 'guide' },
                   { label: 'Eligibility Checker', href: '/eligibility-checker', tab: 'rules' },

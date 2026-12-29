@@ -1,0 +1,656 @@
+import { GoogleGenAI } from '@google/genai';
+import { ENV } from '../config/env';
+
+export const OFFICE_AI_MODELS = ['gemini-3.5-flash-lite', 'gemini-3-flash-preview'] as const;
+
+export interface RailwayOrgOption {
+  val: string;
+  label: string;
+  en: string;
+  hi: string;
+}
+
+export const RAILWAY_ORG_OPTIONS: RailwayOrgOption[] = [
+  { val: 'None', label: 'None (No Header)', en: '', hi: '' },
+  { val: 'Manual', label: 'Manual (Custom Letterhead)', en: '', hi: '' },
+  { val: 'Central Railway', label: 'Central Railway (CR)', en: 'CENTRAL RAILWAY', hi: 'मध्य रेलवे' },
+  { val: 'Eastern Railway', label: 'Eastern Railway (ER)', en: 'EASTERN RAILWAY', hi: 'पूर्व रेलवे' },
+  { val: 'East Central Railway', label: 'East Central Railway (ECR)', en: 'EAST CENTRAL RAILWAY', hi: 'पूर्व मध्य रेलवे' },
+  { val: 'East Coast Railway', label: 'East Coast Railway (ECoR)', en: 'EAST COAST RAILWAY', hi: 'पूर्व तट रेलवे' },
+  { val: 'Northern Railway', label: 'Northern Railway (NR)', en: 'NORTHERN RAILWAY', hi: 'उत्तर रेलवे' },
+  { val: 'North Central Railway', label: 'North Central Railway (NCR)', en: 'NORTH CENTRAL RAILWAY', hi: 'उत्तर मध्य रेलवे' },
+  { val: 'North Eastern Railway', label: 'North Eastern Railway (NER)', en: 'NORTH EASTERN RAILWAY', hi: 'पूर्वोत्तर रेलवे' },
+  { val: 'Northeast Frontier Railway', label: 'Northeast Frontier Railway (NFR)', en: 'NORTHEAST FRONTIER RAILWAY', hi: 'पूर्वोत्तर सीमा रेलवे' },
+  { val: 'North Western Railway', label: 'North Western Railway (NWR)', en: 'NORTH WESTERN RAILWAY', hi: 'उत्तर पश्चिम रेलवे' },
+  { val: 'Southern Railway', label: 'Southern Railway (SR)', en: 'SOUTHERN RAILWAY', hi: 'दक्षिण रेलवे' },
+  { val: 'South Central Railway', label: 'South Central Railway (SCR)', en: 'SOUTH CENTRAL RAILWAY', hi: 'दक्षिण मध्य रेलवे' },
+  { val: 'South Eastern Railway', label: 'South Eastern Railway (SER)', en: 'SOUTH EASTERN RAILWAY', hi: 'दक्षिण पूर्व रेलवे' },
+  { val: 'South East Central Railway', label: 'South East Central Railway (SECR)', en: 'SOUTH EAST CENTRAL RAILWAY', hi: 'दक्षिण पूर्व मध्य रेलवे' },
+  { val: 'South Western Railway', label: 'South Western Railway (SWR)', en: 'SOUTH WESTERN RAILWAY', hi: 'दक्षिण पश्चिम रेलवे' },
+  { val: 'South Coast Railway', label: 'South Coast Railway (SCoR)', en: 'SOUTH COAST RAILWAY', hi: 'दक्षिण तट रेलवे' },
+  { val: 'Western Railway', label: 'Western Railway (WR)', en: 'WESTERN RAILWAY', hi: 'पश्चिम रेलवे' },
+  { val: 'West Central Railway', label: 'West Central Railway (WCR)', en: 'WEST CENTRAL RAILWAY', hi: 'पश्चिम मध्य रेलवे' },
+  { val: 'Metro Railway Kolkata', label: 'Metro Railway Kolkata (MRK)', en: 'METRO RAILWAY, KOLKATA', hi: 'मेट्रो रेलवे, कोलकाता' },
+];
+
+export const DOC_TYPES = [
+  'Letter',
+  'Memo',
+  'Note',
+  'Proposal',
+  'Office Order',
+  'Circular',
+  'D.O. Letter',
+] as const;
+
+export const OFFICE_LANGUAGES = [
+  'English',
+  'Hindi',
+  'Bilingual (Hindi + English)',
+  'Hinglish',
+  'Bengali',
+  'Gujarati',
+  'Marathi',
+  'Tamil',
+  'Telugu',
+  'Kannada',
+  'Malayalam',
+  'Odia',
+  'Punjabi',
+  'Urdu',
+  'Sanskrit',
+] as const;
+
+export interface DefaultOfficeTemplate {
+  _id: string;
+  title: string;
+  category: string;
+  docType: string;
+  subject: string;
+  roughPoints: string;
+  isDefault: true;
+}
+
+export const DEFAULT_OFFICE_TEMPLATES: DefaultOfficeTemplate[] = [
+  {
+    _id: 'sys-cl-leave',
+    title: 'Casual Leave (CL) Application',
+    category: 'Leave',
+    docType: 'Letter',
+    subject: 'Application for grant of 02 days Casual Leave (CL)',
+    roughPoints:
+      'Need 02 days Casual Leave due to urgent domestic/family work. Headquarter leaving permission if required. Work arrangement informed to shift in-charge.',
+    isDefault: true,
+  },
+  {
+    _id: 'sys-sick-lap',
+    title: 'Sick Leave / LAP Application',
+    category: 'Leave',
+    docType: 'Letter',
+    subject: 'Request for grant of Sick Leave / Leave on Average Pay (LAP)',
+    roughPoints:
+      'Suffering from viral fever and under treatment of Railway Hospital / authorized doctor. Advised complete rest for 04 days. Medical certificate attached / to be submitted on resuming duty.',
+    isDefault: true,
+  },
+  {
+    _id: 'sys-mutual-fwd',
+    title: 'Mutual Transfer Forwarding Note',
+    category: 'Transfer',
+    docType: 'Note',
+    subject: 'Forwarding of Inter-Railway / Inter-Division Mutual Transfer Application (IREM Para 226)',
+    roughPoints:
+      'Employee submitted joint Annexure-A mutual transfer application on HRMS with counterpart employee of same cadre, grade pay and roster category. Verified service particulars, D&AR/Vigilance clearance pending/nil, recommended for forwarding to DRM(P) / Sr. DPO for NOC.',
+    isDefault: true,
+  },
+  {
+    _id: 'sys-own-transfer',
+    title: 'Inter-Division Transfer Request',
+    category: 'Transfer',
+    docType: 'Letter',
+    subject: 'Request for Own-Request Transfer on Spouse / Family Ground',
+    roughPoints:
+      'Working at current station for more than 3 years. Spouse employed / elderly parents residing in target division requiring regular care. Ready to accept bottom seniority under IREM Vol-I Para 226 and 310.',
+    isDefault: true,
+  },
+  {
+    _id: 'sys-quarter-repair',
+    title: 'Railway Quarter Repair Request',
+    category: 'Works/Stores',
+    docType: 'Letter',
+    subject: 'Request for urgent civil/electrical maintenance repair of Railway Quarter',
+    roughPoints:
+      'Allotted railway quarter requires urgent repair: roof water seepage in living room, damaged bathroom door lock, defective ceiling fan regulator and leaking main water pipeline. Requesting SSE(Works) / SSE(Elect.) inspection and rectification.',
+    isDefault: true,
+  },
+  {
+    _id: 'sys-duty-pass',
+    title: 'Duty Pass / PTO Application',
+    category: 'Establishment',
+    docType: 'Letter',
+    subject: 'Request for issuance of First/Second Class Duty Pass / Privilege Pass',
+    roughPoints:
+      'Scheduled for official tour / medical examination / training programme at divisional HQ. Requesting issuance of Return Duty Pass / authority under extant Railway Servants Pass Rules with family details verified in HRMS.',
+    isDefault: true,
+  },
+  {
+    _id: 'sys-relief-memo',
+    title: 'Staff Relief / Joining Office Memo',
+    category: 'Establishment',
+    docType: 'Memo',
+    subject: 'Relief and Reporting of Staff on Transfer / Deputation',
+    roughPoints:
+      'In pursuance of competent authority office order, employee is spared from present unit with direction to report to receiving unit immediately. Handed over railway stores, identity card and tools as nil/verified.',
+    isDefault: true,
+  },
+  {
+    _id: 'sys-indent-proposal',
+    title: 'Safety / Stores Material Indent Proposal',
+    category: 'Works/Stores',
+    docType: 'Proposal',
+    subject: 'Proposal for procurement / replenishment of safety and maintenance items',
+    roughPoints:
+      'Background: Critical depletion of safety torches, insulated gloves, reflective jackets and measuring tools in depot stock. Justification: Essential for safe night patrolling and uninterrupted train operation. Financial Implication: Estimated cost within divisional powers under relevant allocation head.',
+    isDefault: true,
+  },
+  {
+    _id: 'sys-facility-complaint',
+    title: 'Official Facility / Canteen Complaint',
+    category: 'Grievance',
+    docType: 'Letter',
+    subject: 'Representation regarding drinking water and sanitation facilities at workplace',
+    roughPoints:
+      'Employees facing hardship due to non-functional RO water cooler and poor cleanliness in staff rest room / canteen area. Requesting immediate inspection and remedial action by concerned supervisor.',
+    isDefault: true,
+  },
+  {
+    _id: 'sys-show-cause-reply',
+    title: 'Show-Cause / Explanation Reply',
+    category: 'Grievance',
+    docType: 'Letter',
+    subject: 'Submission of factual explanation in compliance with official memorandum',
+    roughPoints:
+      'Acknowledge receipt of memo. Explain factual circumstances respectfully without confrontation, highlight prior clean service record, steps taken to prevent recurrence, and request kind consideration to drop further action.',
+    isDefault: true,
+  },
+];
+
+const ALLOWED_TAGS = new Set([
+  'p',
+  'br',
+  'b',
+  'strong',
+  'i',
+  'em',
+  'u',
+  'ol',
+  'ul',
+  'li',
+  'table',
+  'thead',
+  'tbody',
+  'tr',
+  'td',
+  'th',
+  'span',
+  'div',
+]);
+
+const ALLOWED_STYLE_PROPS: Record<string, RegExp> = {
+  'text-align': /^(?:left|right|center|justify)$/i,
+  'text-indent': /^\d+(?:\.\d+)?(?:px|pt|em|rem|mm|%)$/i,
+  'font-size': /^\d+(?:\.\d+)?(?:px|pt|em|rem|%)$/i,
+  'font-weight': /^(?:\d{3}|bold|normal)$/i,
+  'font-style': /^(?:italic|normal)$/i,
+  'text-decoration': /^(?:underline|none)$/i,
+  color: /^(?:#[0-9a-f]{3,8}|rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\)|[a-z]+)$/i,
+  'background-color': /^(?:#[0-9a-f]{3,8}|rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\)|transparent)$/i,
+  border: /^[\w\s#().,%-]{1,60}$/i,
+  'border-collapse': /^(?:collapse|separate)$/i,
+  padding: /^[\d.\s]+(?:px|pt|em|rem|mm|%)?$/i,
+  'margin-top': /^\d+(?:\.\d+)?(?:px|pt|em|rem|mm|%)$/i,
+  'margin-bottom': /^\d+(?:\.\d+)?(?:px|pt|em|rem|mm|%)$/i,
+  width: /^\d+(?:\.\d+)?(?:px|pt|em|rem|mm|%)$/i,
+};
+
+function sanitizeStyleAttribute(rawStyle: string): string {
+  const parts = rawStyle.split(';');
+  const safe: string[] = [];
+  for (const part of parts) {
+    const idx = part.indexOf(':');
+    if (idx === -1) continue;
+    const prop = part.slice(0, idx).trim().toLowerCase();
+    const val = part.slice(idx + 1).trim();
+    const rule = ALLOWED_STYLE_PROPS[prop];
+    if (!rule) continue;
+    if (/url\s*\(|expression\s*\(|javascript:|behavior:/i.test(val)) continue;
+    if (rule.test(val)) {
+      safe.push(`${prop}: ${val}`);
+    }
+  }
+  return safe.join('; ');
+}
+
+export function sanitizePublicLetterText(text: string): string {
+  return String(text || '')
+    .replace(/\b(?:gemini(?:[\s-]*[\d.a-z-]+)*(?:\s+(?:flash|pro|lite|ultra|preview))?|google\s+ai|large\s+language\s+model|llm|mongodb|mongoose|jwt|bcrypt)\b/gi, 'IRMutual')
+    .trim();
+}
+
+export function sanitizeLetterHtml(html: string): string {
+  let out = String(html || '')
+    .replace(/```html/gi, '')
+    .replace(/```/g, '')
+    // Remove dangerous container elements completely with their inner content
+    .replace(/<\s*(script|style|iframe|object|embed|svg|math|form|textarea|select|button)[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, '')
+    .replace(/<\s*(script|style|iframe|object|embed|svg|math|meta|link|base|input|img)[^>]*\/?>/gi, '');
+
+  // Strip comments
+  out = out.replace(/<!--[\s\S]*?-->/g, '');
+
+  // Rebuild tags strictly against allowlist
+  out = out.replace(/<\s*(\/?)\s*([a-zA-Z0-9]+)([^>]*)>/g, (_full, slash: string, rawTag: string, rawAttrs: string) => {
+    const tag = rawTag.toLowerCase();
+    if (!ALLOWED_TAGS.has(tag)) return '';
+    if (slash) {
+      return tag === 'br' ? '' : `</${tag}>`;
+    }
+    if (tag === 'br') return '<br>';
+
+    const keptAttrs: string[] = [];
+    // Extract style attribute safely
+    const styleMatch = rawAttrs.match(/\bstyle\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
+    if (styleMatch) {
+      const cleanedStyle = sanitizeStyleAttribute(styleMatch[1] ?? styleMatch[2] ?? styleMatch[3] ?? '');
+      if (cleanedStyle) keptAttrs.push(`style="${cleanedStyle}"`);
+    }
+    // Keep simple numeric border on table tags only
+    if (tag === 'table') {
+      const borderMatch = rawAttrs.match(/\bborder\s*=\s*(?:"(\d+)"|'(\d+)'|(\d+))/i);
+      if (borderMatch) keptAttrs.push(`border="${borderMatch[1] || borderMatch[2] || borderMatch[3]}"`);
+    }
+    return keptAttrs.length ? `<${tag} ${keptAttrs.join(' ')}>` : `<${tag}>`;
+  });
+
+  // Remove stray javascript:/vbscript:/data: protocol references if left as plain attributes
+  out = out.replace(/\b(?:on[a-z]+\s*=|javascript:|vbscript:)/gi, '');
+
+  // Collapse excessive empty paragraphs / double brs
+  out = out
+    .replace(/<p>\s*(?:&nbsp;|\s|<br\s*\/?>)*\s*<\/p>/gi, '')
+    .replace(/(<br\s*\/?>\s*){3,}/gi, '<br><br>')
+    .trim();
+
+  return out || '<p><br></p>';
+}
+
+function escapeHtml(input: string): string {
+  return String(input || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function formatDateIn(dateInput?: string): string {
+  if (dateInput && /^\d{4}-\d{2}-\d{2}$/.test(dateInput.trim())) {
+    const [y, m, d] = dateInput.trim().split('-');
+    return `${d}/${m}/${y}`;
+  }
+  const dt = dateInput ? new Date(dateInput) : new Date();
+  if (Number.isNaN(dt.getTime())) {
+    const now = new Date();
+    return now.toLocaleDateString('en-IN');
+  }
+  return dt.toLocaleDateString('en-IN');
+}
+
+async function callOfficeGemini(promptText: string, parts?: any[], timeoutMs = 28000): Promise<string | null> {
+  if (!ENV.GEMINI_API_KEY) return null;
+  const ai = new GoogleGenAI({ apiKey: ENV.GEMINI_API_KEY });
+
+  for (const model of OFFICE_AI_MODELS) {
+    let attempts = 0;
+    const maxAttempts = 2;
+    while (attempts < maxAttempts) {
+      let timer: NodeJS.Timeout | undefined;
+      try {
+        const contents = parts && parts.length > 0 ? [{ role: 'user', parts }] : promptText;
+        const result = await Promise.race([
+          ai.models.generateContent({ model, contents }),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error('timeout')), timeoutMs);
+          }),
+        ]);
+        const text = result?.text?.trim();
+        if (text) return text;
+        break;
+      } catch (err: any) {
+        attempts++;
+        const msg = String(err?.message || '');
+        const retryable = /429|503|quota|rate|overload|timeout/i.test(msg);
+        if (retryable && attempts < maxAttempts) {
+          await new Promise((r) => setTimeout(r, 1200));
+          continue;
+        }
+        break;
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
+  }
+  return null;
+}
+
+export interface DraftLetterInput {
+  senderName?: string;
+  designation?: string;
+  receiverName?: string;
+  receiverAddress?: string;
+  subject?: string;
+  reference?: string;
+  roughPoints: string;
+  userDate?: string;
+  docType?: string;
+  customDocType?: string;
+  manualLetterNo?: string;
+  language?: string;
+  tone?: string;
+  orgType?: string;
+  customHeader?: string;
+}
+
+function buildDeterministicDraftHtml(input: DraftLetterInput): string {
+  const docType = (input.customDocType || input.docType || 'Letter').trim();
+  const isMemoOrNote = /^(memo|note|office order|circular)$/i.test(docType);
+  const lines: string[] = [];
+
+  if (isMemoOrNote) {
+    lines.push(`<p style="text-align: center;"><b>${escapeHtml(docType.toUpperCase())}</b></p>`);
+  } else {
+    lines.push('<p>To,</p>');
+    const rec = [input.receiverName, input.receiverAddress].filter(Boolean).map((s) => escapeHtml(String(s).trim())).join('<br>');
+    if (rec) lines.push(`<p>${rec}</p>`);
+  }
+
+  if (input.subject?.trim()) {
+    lines.push(`<p><b>Sub:</b> ${escapeHtml(input.subject.trim())}</p>`);
+  }
+  if (input.reference?.trim()) {
+    lines.push(`<p><b>Ref:</b> ${escapeHtml(input.reference.trim())}</p>`);
+  }
+
+  const rawParas = String(input.roughPoints || '')
+    .split(/\n+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  if (!isMemoOrNote) {
+    lines.push('<p style="text-indent: 40px;">With reference to the subject cited above, it is respectfully submitted for kind consideration and necessary action as detailed below.</p>');
+  } else {
+    lines.push('<p style="text-indent: 40px;">It is brought to the notice of all concerned for information and necessary compliance regarding the subject cited above.</p>');
+  }
+
+  for (const para of rawParas) {
+    lines.push(`<p style="text-indent: 40px;">${escapeHtml(para)}</p>`);
+  }
+
+  if (/^proposal$/i.test(docType)) {
+    lines.push('<p>Submitted for kind approval of the competent authority.</p>');
+  } else if (!isMemoOrNote) {
+    lines.push('<p style="text-indent: 40px;">It is therefore requested that the matter may kindly be considered favorably in accordance with extant rules.</p>');
+    lines.push('<p>Thanking you,</p><p>Yours faithfully,</p>');
+  }
+
+  return sanitizeLetterHtml(lines.join('\n'));
+}
+
+export async function draftOfficeLetterWithAI(input: DraftLetterInput): Promise<{
+  html: string;
+  letterNo: string;
+  letterDate: string;
+  usedFallback: boolean;
+}> {
+  const formattedDate = formatDateIn(input.userDate);
+  const finalLetterNo = String(input.manualLetterNo || '').trim();
+  const customType = String(input.customDocType || '').trim();
+  const docType = String(input.docType || 'Letter').trim();
+  const langLabel = String(input.language || 'English').trim();
+  const toneLabel = String(input.tone || 'Professional').trim();
+
+  let formatGuide = '';
+  let promptText = '';
+
+  if (customType) {
+    promptText = `
+You are an expert official & formal document writer in India.
+Draft a document strictly in the format and tone of a "${customType}".
+Tone preference: ${toneLabel}. Language: ${langLabel}.
+- If it is "News" or "News Report", use a clear <b> headline and factual journalist paragraphs.
+- If it is "Police FIR", use formal legal sections (Complainant, Accused, Facts, Relief Requested).
+- If it is "Press Release", include headline, dateline, and factual body.
+- Otherwise follow the exact real-world conventions of "${customType}".
+
+OUTPUT RULES (MANDATORY):
+1. Return ONLY clean HTML using <p>, <b>, <i>, <u>, <br>, <ul>, <ol>, <li>, <table>. Do NOT use markdown or **bold**.
+2. Do NOT include Letter No, Date, or From letterhead at the top (the system renders those automatically).
+3. Do NOT include the Sender's Name or Designation at the bottom (the system renders the signature block automatically).
+4. Keep spacing tight with no empty <p></p> tags.
+
+INPUT:
+- TO: ${input.receiverName || 'N/A'}, ${input.receiverAddress || ''}
+- SUBJECT: ${input.subject || 'N/A'}
+- REFERENCE: ${input.reference || 'N/A'}
+- POINTS / CONTENT: ${input.roughPoints}
+`;
+  } else {
+    if (docType === 'Memo' || docType === 'Note') {
+      formatGuide = `
+- TITLE: Center align a Title "${docType.toUpperCase()}" using <p style="text-align: center;"><b>${docType.toUpperCase()}</b></p>.
+- NO SALUTATION: Do NOT use 'To,' or 'Dear Sir'. Start directly with "<b>Sub:</b>".
+- NO SIGN-OFF: Do NOT use 'Yours faithfully'. Stop naturally after the official directive/information (e.g. "...for strict compliance." or "...for kind information.").
+- STYLE: Narrative paragraph style ("The undersigned is directed to convey..." / "It is brought to the notice of...").`;
+    } else if (docType === 'Proposal') {
+      formatGuide = `
+- TITLE: Center align <p style="text-align: center;"><b>PROPOSAL</b></p>.
+- NO SALUTATION: Start directly with "<b>Sub:</b>".
+- STRUCTURE: Present clear descriptive sections with bold headings: <b>1. Background</b>, <b>2. Justification</b>, <b>3. Financial Implications</b>.
+- CLOSING: End with "Submitted for kind approval of the competent authority."`;
+    } else if (docType === 'Office Order' || docType === 'Circular') {
+      formatGuide = `
+- TITLE: Center align <p style="text-align: center;"><b>${docType.toUpperCase()}</b></p>.
+- NO SALUTATION: Start directly with "<b>Sub:</b>" and optional "<b>Ref:</b>".
+- STYLE: Authoritative, crisp Indian Railways establishment style ("In pursuance of...", "The competent authority has approved...").`;
+    } else if (docType === 'D.O. Letter') {
+      formatGuide = `
+- STRUCTURE: Demi-Official (D.O.) style: warm yet authoritative opening ("My dear ..." or "Dear Shri ..."), concise first-person narrative ("I would like to bring to your personal attention..."), and polite closing ("With warm regards," / "Yours sincerely,").`;
+    } else {
+      formatGuide = `
+- STRUCTURE:
+  1. "To," (left aligned)
+  2. Receiver Name & Address (next lines)
+  3. "<b>Sub:</b> ..." (left aligned, no indent)
+  4. "<b>Ref:</b> ..." (left aligned, if reference provided)
+  5. Body paragraphs (justified, indented with <p style="text-indent: 40px;">)
+  6. Closing line ("Thanking you," / "Yours faithfully,").
+- NO PARAGRAPH NUMBERING on regular prose paragraphs.
+- Expand brief rough points into polite, crisp, authentic Indian Railways official wording ("competent authority", "extant rules", "for kind consideration and necessary action").`;
+    }
+
+    const bilingualInstruction =
+      langLabel === 'Bilingual (Hindi + English)'
+        ? 'Write the document cleanly in OFFICIAL RAJBASHA BILINGUAL format: Subject & each key paragraph in crisp Hindi (Devanagari) immediately followed by its faithful official English translation.'
+        : `Write the ENTIRE document strictly in ${langLabel}.`;
+
+    promptText = `
+ACT AS: Senior Government Officer (Indian Railways / Central Govt. Drafting Style).
+TASK: Draft a strictly formal ${docType} in clean HTML.
+TONE: ${toneLabel}.
+LANGUAGE: ${bilingualInstruction}
+
+INPUT DATA:
+- TO: ${input.receiverName || 'The Concerned Authority'}, ${input.receiverAddress || ''}
+- SUBJECT: ${input.subject || ''}
+- REFERENCE: ${input.reference || 'N/A'}
+- ROUGH POINTS: ${input.roughPoints}
+
+CRITICAL OUTPUT RULES:
+1. Do NOT write Letter No., Date, Organization Header, or 'From:' at the top (the A4 studio adds these automatically).
+2. Do NOT write Sender Name or Designation at the bottom (the signature block is rendered separately).
+3. Do NOT use Markdown (no **, no #, no \`\`\`). Use ONLY HTML: <p>, <b>, <i>, <u>, <br>, <ul>, <ol>, <li>, <table>.
+4. No empty <p></p> tags and no double <br><br> tags. Keep layout compact and ready to print on A4.
+5. Never number narrative paragraphs sequentially (1., 2., 3.). Use numbered lists ONLY when enumerating distinct items (e.g., list of repairs, materials, staff names), and expand each item clearly ("<b>Item:</b> detailed reason/context").
+6. Never mention AI, models, or software tools.
+
+SPECIFIC FORMAT GUIDE:
+${formatGuide}
+`;
+  }
+
+  const aiRaw = await callOfficeGemini(promptText);
+  if (!aiRaw) {
+    return {
+      html: buildDeterministicDraftHtml(input),
+      letterNo: finalLetterNo,
+      letterDate: formattedDate,
+      usedFallback: true,
+    };
+  }
+
+  return {
+    html: sanitizeLetterHtml(sanitizePublicLetterText(aiRaw)),
+    letterNo: finalLetterNo,
+    letterDate: formattedDate,
+    usedFallback: false,
+  };
+}
+
+export type RefineAction =
+  | 'formal'
+  | 'concise'
+  | 'expand'
+  | 'polite'
+  | 'strict'
+  | 'to-hindi'
+  | 'to-english'
+  | 'custom';
+
+export async function refineOfficeLetterWithAI(params: {
+  html: string;
+  action: RefineAction;
+  customInstruction?: string;
+  language?: string;
+}): Promise<{ html: string; usedFallback: boolean }> {
+  const cleanInput = sanitizeLetterHtml(params.html);
+  const instructionMap: Record<RefineAction, string> = {
+    formal: 'Rewrite in sharper, more authoritative Indian Railways / Central Govt official language while preserving every fact, number, name, and date.',
+    concise: 'Make the letter crisp, tighter, and single-page friendly without losing any key facts, dates, or requests.',
+    expand: 'Expand with appropriate formal official context, justification, and polite government phrasing while keeping every original fact accurate.',
+    polite: 'Adjust the tone to be highly respectful, courteous, and diplomatic while remaining formal.',
+    strict: 'Adjust the tone to be firm, directive, and compliant-oriented as issued by a senior supervisory authority.',
+    'to-hindi': 'Translate accurately into formal Official Rajbhasha Hindi (Devanagari script), preserving structure, names, letter numbers, and HTML tags.',
+    'to-english': 'Translate accurately into crisp Official Indian Government English, preserving structure, names, letter numbers, and HTML tags.',
+    custom: params.customInstruction?.trim() || 'Improve grammar, clarity, and official tone.',
+  };
+
+  const task = instructionMap[params.action] || instructionMap.formal;
+  const prompt = `
+You are an expert Indian Railways Official Letter Editor.
+TASK: ${task}
+${params.language ? `Target language hint: ${params.language}.` : ''}
+
+RULES:
+1. Return ONLY clean HTML (<p>, <b>, <i>, <u>, <br>, <ul>, <ol>, <li>, <table>). No markdown, no code fences, no commentary.
+2. Preserve factual accuracy — do NOT invent names, dates, or letter numbers.
+3. Do NOT add top letterhead/Letter No./Date or bottom signature name/designation.
+
+CURRENT LETTER HTML:
+${cleanInput}
+`;
+
+  const aiRaw = await callOfficeGemini(prompt);
+  if (!aiRaw) {
+    return { html: cleanInput, usedFallback: true };
+  }
+  return {
+    html: sanitizeLetterHtml(sanitizePublicLetterText(aiRaw)),
+    usedFallback: false,
+  };
+}
+
+export interface ScanLetterResult {
+  extractedText: string;
+  detectedSender: string;
+  detectedReceiver: string;
+  detectedSubject: string;
+  detectedLetterNo: string;
+  detectedDate: string;
+  summary: string;
+  usedFallback: boolean;
+}
+
+export async function scanOfficeDocumentWithAI(buffer: Buffer, mimeType: string): Promise<ScanLetterResult> {
+  const safeMime = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'].includes(mimeType)
+    ? mimeType
+    : 'image/jpeg';
+
+  const prompt = `
+Read this scanned Indian Railways / official government document accurately (supporting English, Hindi Devanagari, and handwritten notes).
+Return strictly a valid JSON object (NO markdown code fences) with these exact string keys:
+{
+  "extractedText": "complete faithful transcription of the document body",
+  "detectedSender": "sender name/office if visible, else empty string",
+  "detectedReceiver": "addressee/recipient if visible, else empty string",
+  "detectedSubject": "subject line if visible, else empty string",
+  "detectedLetterNo": "letter/reference number if visible, else empty string",
+  "detectedDate": "date string if visible, else empty string",
+  "summary": "concise 1-2 sentence summary of what the document requests or communicates"
+}
+`;
+
+  const parts = [
+    { inlineData: { data: buffer.toString('base64'), mimeType: safeMime } },
+    { text: prompt },
+  ];
+
+  const aiRaw = await callOfficeGemini(prompt, parts, 35000);
+  if (!aiRaw) {
+    return {
+      extractedText: '',
+      detectedSender: '',
+      detectedReceiver: '',
+      detectedSubject: '',
+      detectedLetterNo: '',
+      detectedDate: '',
+      summary: 'Document scanning is temporarily unavailable. Please paste the text into Rough Points manually.',
+      usedFallback: true,
+    };
+  }
+
+  try {
+    const cleaned = aiRaw.replace(/```json/gi, '').replace(/```/g, '').trim();
+    const jsonStart = cleaned.indexOf('{');
+    const jsonEnd = cleaned.lastIndexOf('}');
+    const parsed = JSON.parse(jsonStart !== -1 && jsonEnd > jsonStart ? cleaned.slice(jsonStart, jsonEnd + 1) : cleaned);
+    return {
+      extractedText: String(parsed.extractedText || '').trim(),
+      detectedSender: String(parsed.detectedSender || '').trim(),
+      detectedReceiver: String(parsed.detectedReceiver || '').trim(),
+      detectedSubject: String(parsed.detectedSubject || '').trim(),
+      detectedLetterNo: String(parsed.detectedLetterNo || '').trim(),
+      detectedDate: String(parsed.detectedDate || '').trim(),
+      summary: String(parsed.summary || '').trim(),
+      usedFallback: false,
+    };
+  } catch {
+    return {
+      extractedText: sanitizePublicLetterText(aiRaw),
+      detectedSender: '',
+      detectedReceiver: '',
+      detectedSubject: '',
+      detectedLetterNo: '',
+      detectedDate: '',
+      summary: 'Text extracted from document.',
+      usedFallback: false,
+    };
+  }
+}

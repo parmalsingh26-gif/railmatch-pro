@@ -176,6 +176,7 @@ export const STATIC_SEO_PATHS: Array<{ path: string; priority: string; changefre
   { path: '/eligibility-checker', priority: '0.8', changefreq: 'monthly', tab: 'rules' },
   { path: '/calculator', priority: '0.85', changefreq: 'monthly', tab: 'calculator' },
   { path: '/ta-calculator', priority: '0.9', changefreq: 'weekly', tab: 'ta-studio' },
+  { path: '/office-letters', priority: '0.9', changefreq: 'weekly', tab: 'office-letters' },
   { path: '/about', priority: '0.7', changefreq: 'monthly', tab: 'about' },
   { path: '/privacy-policy', priority: '0.5', changefreq: 'monthly', tab: 'privacy' },
   { path: '/terms', priority: '0.5', changefreq: 'monthly', tab: 'terms' },
@@ -228,6 +229,11 @@ export const STATIC_SEO_META: Record<string, { title: string; h1: string; descri
     title: 'Railway TA & Contingency Bill Calculator (GA-31 & WR) | IRMutual',
     h1: 'Indian Railways 7th CPC TA & Contingency Bill Studio (G.A. 31 & WR)',
     description: 'Free Indian Railways Travelling Allowance (TA) and Contingency Bill Automator with 01.01.2024 DA≥50% rates and official G.A. 31 & Western Railway Excel, PDF, and ZIP downloads.',
+  },
+  'office-letters': {
+    title: 'Railway Office Letter, Memo & Note Studio (Hindi/Eng) | IRMutual',
+    h1: 'Indian Railways Official Letter, Memo, Note & Rajbhasha Drafting Studio',
+    description: 'Draft formal Indian Railways Letters, Memos, Office Notes, Proposals, Circulars & D.O. Letters in Hindi, English or Bilingual format. Scan letters for Auto-Reply and export searchable A4 PDF & Word (.docx).',
   },
   about: {
     title: 'About IRMutual — Indian Railways Mutual Transfer Portal',

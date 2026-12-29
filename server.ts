@@ -33,6 +33,7 @@ import adminRoutes from './src/backend/routes/adminRoutes';
 import communityRoutes from './src/backend/routes/communityRoutes';
 import alertRoutes from './src/backend/routes/alertRoutes';
 import taRoutes from './src/backend/routes/taRoutes';
+import officeLetterRoutes from './src/backend/routes/officeLetterRoutes';
 
 process.on('unhandledRejection', (reason) => {
   console.error('[UnhandledRejection]', reason);
@@ -105,7 +106,10 @@ async function startServer() {
       return largeJsonParser(req, res, next);
     }
     if (
-      (req.path === '/api/community/import' || req.path === '/api/community/check-existing' || req.path === '/api/ta/render') &&
+      (req.path === '/api/community/import' ||
+        req.path === '/api/community/check-existing' ||
+        req.path === '/api/ta/render' ||
+        req.path === '/api/office-letters/history') &&
       req.method === 'POST'
     ) {
       return mediumJsonParser(req, res, next);
@@ -183,6 +187,7 @@ async function startServer() {
   app.use('/api/saved-matches', requireDb, savedMatchRoutes);
   app.use('/api/alerts', requireDb, alertRoutes);
   app.use('/api/ta', taRoutes);
+  app.use('/api/office-letters', officeLetterRoutes);
   app.use('/api/community', communityRoutes);
   app.use('/api/ai', aiLimiter, aiRoutes);
   app.use('/api', analyticsRoutes);

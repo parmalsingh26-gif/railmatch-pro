@@ -37,6 +37,16 @@ export interface IUser extends Document {
     billUnit?: string;
     billFormatPreference?: 'GA31' | 'WR';
   };
+  officeProfile?: {
+    defaultOrgType?: string;
+    customHeader?: string;
+    bilingualHeader?: boolean;
+    defaultSenderName?: string;
+    defaultDesignation?: string;
+    defaultDepartment?: string;
+    defaultLetterPrefix?: string;
+    signatures?: Array<{ id: string; name: string; designation: string }>;
+  };
   createdAt: Date;
   updatedAt: Date;
 }
@@ -93,6 +103,22 @@ const userSchema = new Schema<IUser>(
       headquarter: { type: String, trim: true, maxlength: 80 },
       billUnit: { type: String, trim: true, maxlength: 20 },
       billFormatPreference: { type: String, enum: ['GA31', 'WR'], default: 'GA31' },
+    },
+    officeProfile: {
+      defaultOrgType: { type: String, trim: true, maxlength: 80, default: 'None' },
+      customHeader: { type: String, trim: true, maxlength: 240, default: '' },
+      bilingualHeader: { type: Boolean, default: true },
+      defaultSenderName: { type: String, trim: true, maxlength: 100, default: '' },
+      defaultDesignation: { type: String, trim: true, maxlength: 120, default: '' },
+      defaultDepartment: { type: String, trim: true, maxlength: 100, default: '' },
+      defaultLetterPrefix: { type: String, trim: true, maxlength: 80, default: '' },
+      signatures: [
+        {
+          id: { type: String, required: true, trim: true, maxlength: 60 },
+          name: { type: String, required: true, trim: true, maxlength: 100 },
+          designation: { type: String, trim: true, maxlength: 120, default: '' },
+        },
+      ],
     },
   },
   {
