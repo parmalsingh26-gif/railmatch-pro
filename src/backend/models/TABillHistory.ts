@@ -1,0 +1,55 @@
+import mongoose, { Document, Schema } from 'mongoose';
+
+export interface ITABillHistory extends Document {
+  userId: string;
+  totalAmount: number;
+  taAmount: number;
+  contingencyAmount: number;
+  journeyCount: number;
+  contingencyCount: number;
+  employeeName: string;
+  designation: string;
+  department: string;
+  pfNo: string;
+  monthYear: string;
+  billFormat: 'GA31' | 'WR';
+  generatedDate: Date;
+  snapshot?: {
+    profile: Record<string, any>;
+    travelData: {
+      ta_bill: any[];
+      contingency_bill: any[];
+    };
+  };
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const taBillHistorySchema = new Schema<ITABillHistory>(
+  {
+    userId: { type: String, required: true, index: true },
+    totalAmount: { type: Number, default: 0 },
+    taAmount: { type: Number, default: 0 },
+    contingencyAmount: { type: Number, default: 0 },
+    journeyCount: { type: Number, default: 0 },
+    contingencyCount: { type: Number, default: 0 },
+    employeeName: { type: String, default: '' },
+    designation: { type: String, default: '' },
+    department: { type: String, default: '' },
+    pfNo: { type: String, default: '' },
+    monthYear: { type: String, default: '' },
+    billFormat: { type: String, enum: ['GA31', 'WR'], default: 'GA31' },
+    generatedDate: { type: Date, default: Date.now },
+    snapshot: {
+      profile: { type: Schema.Types.Mixed },
+      travelData: { type: Schema.Types.Mixed },
+    },
+  },
+  { timestamps: true }
+);
+
+taBillHistorySchema.index({ userId: 1, generatedDate: -1 });
+
+export const TABillHistory: mongoose.Model<ITABillHistory> =
+  (mongoose.models.TABillHistory as mongoose.Model<ITABillHistory>) ||
+  mongoose.model<ITABillHistory>('TABillHistory', taBillHistorySchema);

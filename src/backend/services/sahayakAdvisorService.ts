@@ -693,11 +693,28 @@ export async function buildSahayakResponse(params: {
   }
 
   // 2. Detect intents in parallel
+  const wantsTaStudio = /\b(ta\s*bill|travelling\s*allowance|traveling\s*allowance|contingency|ga[\s-]?31|da\s*rate|tour\s*bill|conveyance\s*bill|wr\s*ta)\b/i.test(qLower);
   const wantsMyMatches = /(mera|mere|my)\s*(match|route|chain|partner|transfer)|mere liye|for me/i.test(qLower);
   const wantsForms = /(annexure|proforma|pdf|download\s*form|affidavit|noc\s*form|relieving|joining\s*report|undertaking|cover\s*letter|format|12\s*form)/i.test(qLower);
   const wantsCalculator = /(seniority|वरिष्ठ|pay\s*protection|basic\s*pay|salary|reversion|para\s*310|calculate|calculator|kitna\s*loss|kitna\s*fayda|loss|fayda)/i.test(qLower);
   const wantsQuickPost = /(post\s*kar|upload|apna\s*data|data\s*dal|add\s*my|list\s*my|mera\s*post|register\s*transfer|form\s*bhar)/i.test(qLower);
   const wantsRoadmap = /(plan|aage|process|step|kaise|how\s*to|apply|hrms|timeline|kitna\s*time|kya\s*karu|kya\s*kre|roadmap|next)/i.test(qLower);
+
+  if (wantsTaStudio) {
+    return finish({
+      reply: hi
+        ? '### TA & Contingency Bill Studio (7th CPC — 01.01.2024 Rates)\n• **Level 1–5:** ₹625/दिन • **Level 6–8:** ₹1,000/दिन • **Level 9–11:** ₹1,125/दिन • **Level 12–13:** ₹1,250/दिन • **Level 14+:** ₹1,500/दिन\n• **Absence:** <6 hrs = 30%, 6–12 hrs = 70%, >12 hrs = 100%\n• **Road Mileage:** Auto/Scooter ₹15/km • Car/Taxi ₹30/km\n• **Official Exports:** G.A. 31 और Western Railway (WR) दोनों के लिए Excel, PDF और ZIP तैयार करें!'
+        : '### TA & Contingency Bill Studio (7th CPC — DA ≥50% Rates)\n• **Level 1–5:** ₹625/day • **Level 6–8:** ₹1,000/day • **Level 9–11:** ₹1,125/day • **Level 12–13:** ₹1,250/day • **Level 14+:** ₹1,500/day\n• **Absence Tiers:** <6 hrs = 30%, 6–12 hrs = 70%, >12 hrs = 100% (Midnight `-` & Pure Halt rules built in)\n• **Contingency Mileage:** Auto/Scooter ₹15/km • Car/Taxi ₹30/km\n• Export official **G.A. 31 & Western Railway (WR) Excel, PDF & ZIP** inside the dedicated TA Studio!',
+      actions: [
+        { label: hi ? 'TA & Contingency Studio खोलें' : 'Open TA & Contingency Studio', action: 'navigate', target: 'ta-studio' },
+        { label: hi ? 'म्यूचुअल मैच देखें' : 'Browse Mutual Matches', action: 'navigate', target: 'matchmaker' },
+      ],
+      followUps: hi
+        ? ['मेरे मैच दिखाओ', 'Joint Annexure-A PDF कैसे बनाएं?', 'HRMS से apply करने का प्रोसेस']
+        : ['Jaipur ALP matches & full plan', 'Joint Annexure-A PDF format', 'Full HRMS apply process & PDFs'],
+      source: 'ta-studio-guide',
+    });
+  }
 
   // 3. Parse entities & check Post-to-Post Cadre compatibility
   const parsed = parseNaturalTransferQuery(q);

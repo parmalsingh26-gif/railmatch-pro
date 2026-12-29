@@ -27,6 +27,16 @@ export interface IUser extends Document {
   failedLoginAttempts: number;
   lockUntil?: Date | null;
   lastLoginAt?: Date;
+  taProfile?: {
+    basicPay?: string;
+    payLevel?: string;
+    pfNo?: string;
+    ticketNo?: string;
+    passNo?: string;
+    headquarter?: string;
+    billUnit?: string;
+    billFormatPreference?: 'GA31' | 'WR';
+  };
   createdAt: Date;
   updatedAt: Date;
 }
@@ -74,6 +84,16 @@ const userSchema = new Schema<IUser>(
     failedLoginAttempts: { type: Number, default: 0 },
     lockUntil: { type: Date, default: null },
     lastLoginAt: { type: Date },
+    taProfile: {
+      basicPay: { type: String, trim: true, maxlength: 20 },
+      payLevel: { type: String, trim: true, maxlength: 20 },
+      pfNo: { type: String, trim: true, maxlength: 40 },
+      ticketNo: { type: String, trim: true, maxlength: 40 },
+      passNo: { type: String, trim: true, maxlength: 40 },
+      headquarter: { type: String, trim: true, maxlength: 80 },
+      billUnit: { type: String, trim: true, maxlength: 20 },
+      billFormatPreference: { type: String, enum: ['GA31', 'WR'], default: 'GA31' },
+    },
   },
   {
     timestamps: true,
