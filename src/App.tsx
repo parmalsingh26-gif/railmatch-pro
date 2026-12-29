@@ -1107,6 +1107,7 @@ function AppContent() {
           onRunSearch={handleCommandSearch}
           onOpenQuickPost={() => setQuickPostOpen(true)}
           onSaveAlert={handleSaveAlert}
+          onDraftAnnexure={handleDraftAnnexure}
           onRequireAuth={openAuth}
           lang={lang}
         />

@@ -143,7 +143,7 @@ async function startServer() {
 
   const aiLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
-    max: 40,
+    max: 80,
     standardHeaders: true,
     legacyHeaders: false,
     message: { message: 'AI assistant rate limit reached. Try again shortly.' },

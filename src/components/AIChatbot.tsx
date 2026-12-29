@@ -15,21 +15,40 @@ import {
   PlusCircle,
   FileCheck2,
   Search,
+  Maximize2,
+  Minimize2,
+  RotateCcw,
+  Copy,
+  Phone,
+  MessageCircle,
+  Lock,
+  ShieldCheck,
+  ShieldAlert,
+  ListChecks,
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
+import { useUser } from '../context/UserContext';
+import { buildWhatsAppTransferUrl, cleanIndianMobile, copyTextWithToast } from '../lib/contactActions';
+import type { TransferCardData } from './TransferCard';
 import { t, type AppLang } from '../lib/i18n';
 import { cn } from '../lib/cn';
 
 interface MatchMini {
   id: string;
   name: string;
+  hrmsId?: string;
+  listingType?: 'hrms' | 'pool';
   zone: string;
   division: string;
+  station?: string;
+  department?: string;
   post: string;
   gradePay: string;
   category: string;
   wantedZones: string[];
   wantedDivisions?: string[];
+  contactMobile?: string;
+  phoneLocked?: boolean;
   matchScore?: number;
   isNearby?: boolean;
 }
@@ -40,13 +59,33 @@ interface ActionBtn {
   target?: string;
 }
 
+interface PlanStep {
+  step: number;
+  title: string;
+  detail: string;
+  ctaLabel?: string;
+  ctaAction?: ActionBtn['action'];
+  ctaTarget?: string;
+}
+
+interface CadreCheck {
+  allowed: boolean;
+  title: string;
+  detail: string;
+  ruleRef: string;
+}
+
 interface Message {
   role: 'user' | 'model';
   text: string;
   speechText?: string;
+  query?: string;
+  cadreCheck?: CadreCheck;
+  actionPlan?: PlanStep[];
   matches?: MatchMini[];
   chains?: any[];
   actions?: ActionBtn[];
+  followUps?: string[];
   responseMs?: number;
 }
 
@@ -55,8 +94,24 @@ interface AIChatbotProps {
   onRunSearch?: (query: string) => void;
   onOpenQuickPost?: () => void;
   onSaveAlert?: (query: string) => void;
+  onDraftAnnexure?: (item: TransferCardData) => void;
   onRequireAuth?: (mode: 'login' | 'register', reason?: string) => void;
   lang?: AppLang;
+}
+
+function buildWelcomeMessage(lang: AppLang): Message {
+  return {
+    role: 'model',
+    text:
+      lang === 'hi'
+        ? 'नमस्ते! मैं **IRMutual लाइव सहायक** हूँ। मुझसे **बोलकर या लिखकर** अपना रूट, कैडर नियम, सीनियरिटी/पे या PDF फॉर्म पूछें — मैं तुरंत लाइव डेटाबेस और **आगे का पूरा स्टेप-बाय-स्टेप प्लान** दूँगा!'
+        : 'Namaste! I am **IRMutual Live Sahayak**. **Speak or type** your route, cadre question, seniority/pay doubt, or PDF needs — I return live matches, 3-way chains, official rules, and your **complete step-by-step action plan**!',
+    actions: [
+      { label: lang === 'hi' ? 'मेरा ट्रांसफर डालें' : 'Post My Transfer', action: 'quickpost' },
+      { label: lang === 'hi' ? '12 फॉर्म व PDF' : '12 Forms & PDF', action: 'navigate', target: 'forms' },
+      { label: lang === 'hi' ? 'Pay Calculator' : 'Pay Calculator', action: 'navigate', target: 'calculator' },
+    ],
+  };
 }
 
 export default function AIChatbot({
@@ -64,24 +119,15 @@ export default function AIChatbot({
   onRunSearch,
   onOpenQuickPost,
   onSaveAlert,
+  onDraftAnnexure,
   onRequireAuth,
   lang = 'en',
 }: AIChatbotProps) {
+  const { user, transferRequest } = useUser();
   const [isOpen, setIsOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const [voiceLang, setVoiceLang] = useState<'hi-IN' | 'en-IN'>(lang === 'hi' ? 'hi-IN' : 'en-IN');
-  const [messages, setMessages] = useState<Message[]>([
-    {
-      role: 'model',
-      text:
-        lang === 'hi'
-          ? 'नमस्ते! मैं **IRMutual लाइव सहायक** हूँ। मुझसे **बोलकर या लिखकर** अपना रूट पूछें — मैं तुरंत लाइव डेटाबेस से मैच और 3-वे चेन निकाल दूँगा!'
-          : 'Namaste! I am **IRMutual Live Sahayak**. **Speak or type** your route — I search the live database in milliseconds and show exact matches, 3-way chains & official rules!',
-      actions: [
-        { label: lang === 'hi' ? 'मेरा ट्रांसफर डालें' : 'Post My Transfer', action: 'quickpost' },
-        { label: lang === 'hi' ? 'फॉर्म / PDF' : 'Forms & PDF', action: 'navigate', target: 'forms' },
-      ],
-    },
-  ]);
+  const [messages, setMessages] = useState<Message[]>([buildWelcomeMessage(lang)]);
   const [input, setInput] = useState('');
   const [interimText, setInterimText] = useState('');
   const [loading, setLoading] = useState(false);
@@ -210,6 +256,7 @@ export default function AIChatbot({
         const history = messages.slice(-8).map((m) => ({ role: m.role, text: m.text }));
         const { ok, data } = await apiFetch('/api/ai/chat', {
           method: 'POST',
+          timeoutMs: 18_000,
           body: JSON.stringify({ message: userMsg, history }),
         });
 
@@ -220,9 +267,13 @@ export default function AIChatbot({
               ? data.reply
               : data?.message || 'Could not reach server right now. Please try again.',
           speechText: data?.speechText,
+          query: typeof data?.query === 'string' ? data.query : undefined,
+          cadreCheck: data?.cadreCheck,
+          actionPlan: Array.isArray(data?.actionPlan) ? data.actionPlan : undefined,
           matches: Array.isArray(data?.matches) ? data.matches : undefined,
           chains: Array.isArray(data?.chains) ? data.chains : undefined,
           actions: Array.isArray(data?.actions) ? data.actions : undefined,
+          followUps: Array.isArray(data?.followUps) ? data.followUps : undefined,
           responseMs: typeof data?.responseMs === 'number' ? data.responseMs : undefined,
         };
         setMessages((prev) => [...prev, botMsg]);
@@ -357,7 +408,7 @@ export default function AIChatbot({
     }
   };
 
-  const renderText = (text: string) =>
+  const renderInline = (text: string) =>
     text.split(/(\*\*[^*]+\*\*|\*[^*]+\*)/).map((part, i) => {
       if (part.startsWith('**') && part.endsWith('**')) {
         return (
@@ -375,6 +426,48 @@ export default function AIChatbot({
       }
       return part;
     });
+
+  const renderText = (text: string) => {
+    const lines = text.split('\n');
+    return (
+      <div className="space-y-1">
+        {lines.map((line, idx) => {
+          const trimmed = line.trim();
+          if (!trimmed) return <div key={idx} className="h-1" />;
+          if (trimmed.startsWith('### ')) {
+            return (
+              <div
+                key={idx}
+                className="font-extrabold text-[12px] text-[#0A2E2E] dark:text-teal-200 pt-1 tracking-tight"
+              >
+                {renderInline(trimmed.slice(4))}
+              </div>
+            );
+          }
+          if (/^([•\-*]|\d+\.)\s+/.test(trimmed)) {
+            const m = trimmed.match(/^([•\-*]|\d+\.)\s+(.*)$/);
+            return (
+              <div key={idx} className="flex items-start gap-1.5 pl-0.5">
+                <span className="font-bold text-[#0D6B5E] dark:text-teal-400 shrink-0 text-[11px] leading-[1.45]">
+                  {m?.[1] === '-' || m?.[1] === '*' ? '•' : m?.[1]}
+                </span>
+                <span className="flex-1">{renderInline(m?.[2] || trimmed)}</span>
+              </div>
+            );
+          }
+          return <div key={idx}>{renderInline(line)}</div>;
+        })}
+      </div>
+    );
+  };
+
+  const resetChat = () => {
+    stopSpeech();
+    stopListening();
+    setLiveTalkMode(false);
+    setInput('');
+    setMessages([buildWelcomeMessage(lang)]);
+  };
 
   return (
     <>
@@ -406,8 +499,17 @@ export default function AIChatbot({
 
       {isOpen && (
         <div
-          className="fixed bottom-36 lg:bottom-22 right-3 sm:right-6 w-[calc(100vw-1.5rem)] sm:w-[410px] bg-white dark:bg-[#101818] border border-[#0A2E2E]/15 dark:border-white/10 rounded-3xl shadow-2xl z-50 flex flex-col overflow-hidden"
-          style={{ height: 'min(590px, calc(100vh - 150px))' }}
+          className={cn(
+            'fixed bottom-36 lg:bottom-22 right-3 sm:right-6 bg-white dark:bg-[#101818] border border-[#0A2E2E]/15 dark:border-white/10 rounded-3xl shadow-2xl z-50 flex flex-col overflow-hidden transition-all duration-200',
+            expanded
+              ? 'w-[calc(100vw-1.5rem)] sm:w-[560px]'
+              : 'w-[calc(100vw-1.5rem)] sm:w-[430px]'
+          )}
+          style={{
+            height: expanded
+              ? 'min(720px, calc(100vh - 110px))'
+              : 'min(610px, calc(100vh - 145px))',
+          }}
         >
           {/* Header */}
           <div className="bg-gradient-to-r from-[#072222] via-[#0A2E2E] to-[#0D4F47] px-4 py-3.5 text-[#FBF8F3]">
@@ -428,7 +530,25 @@ export default function AIChatbot({
                 </div>
               </div>
 
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={resetChat}
+                  className="p-1.5 rounded-lg bg-white/12 hover:bg-white/20 cursor-pointer"
+                  title="New Chat"
+                  aria-label="Reset conversation"
+                >
+                  <RotateCcw size={13} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setExpanded((e) => !e)}
+                  className="hidden sm:inline-flex p-1.5 rounded-lg bg-white/12 hover:bg-white/20 cursor-pointer"
+                  title={expanded ? 'Compact view' : 'Expand Advisor'}
+                  aria-label="Toggle advisor size"
+                >
+                  {expanded ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+                </button>
                 <button
                   type="button"
                   onClick={() => setVoiceLang((v) => (v === 'hi-IN' ? 'en-IN' : 'hi-IN'))}
@@ -478,61 +598,195 @@ export default function AIChatbot({
                   )}
                 >
                   {renderText(msg.text)}
-                  {msg.role === 'model' && typeof msg.responseMs === 'number' && (
-                    <div className="mt-1.5 text-[9px] font-mono text-[#0D6B5E] dark:text-teal-400 opacity-80">
-                      Live DB • {msg.responseMs}ms
+                  {msg.role === 'model' && (
+                    <div className="mt-2 pt-1.5 border-t border-[#0A2E2E]/6 dark:border-white/5 flex items-center justify-between gap-2 text-[9px] font-mono text-[#0D6B5E] dark:text-teal-400 opacity-85">
+                      <span>{typeof msg.responseMs === 'number' ? `Verified Advisor • ${msg.responseMs}ms` : 'IRMutual Live Sahayak'}</span>
+                      <button
+                        type="button"
+                        onClick={() => copyTextWithToast(msg.text, 'Answer')}
+                        className="inline-flex items-center gap-1 hover:opacity-100 opacity-75 cursor-pointer"
+                        title="Copy answer"
+                      >
+                        <Copy size={10} /> Copy
+                      </button>
                     </div>
                   )}
                 </div>
 
-                {/* Real DB Match Cards inside chat */}
+                {/* Official Post-to-Post Cadre Check Verdict */}
+                {msg.cadreCheck && (
+                  <div
+                    className={cn(
+                      'w-[96%] mt-2 rounded-2xl p-3 border text-xs',
+                      msg.cadreCheck.allowed
+                        ? 'bg-emerald-50/90 dark:bg-emerald-950/35 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-100'
+                        : 'bg-rose-50/90 dark:bg-rose-950/35 border-rose-200 dark:border-rose-800 text-rose-900 dark:text-rose-100'
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-2 font-extrabold text-[11px]">
+                      <span className="flex items-center gap-1.5">
+                        {msg.cadreCheck.allowed ? <ShieldCheck size={14} /> : <ShieldAlert size={14} />}
+                        {msg.cadreCheck.title}
+                      </span>
+                      <span className="font-mono text-[9px] px-1.5 py-0.5 rounded bg-white/70 dark:bg-black/30 shrink-0">
+                        {msg.cadreCheck.ruleRef}
+                      </span>
+                    </div>
+                    <p className="text-[11px] opacity-90 mt-1 leading-relaxed">
+                      {msg.cadreCheck.detail}
+                    </p>
+                  </div>
+                )}
+
+                {/* Real DB Match Cards with Direct Call / WhatsApp / Copy / PDF */}
                 {msg.matches && msg.matches.length > 0 && (
-                  <div className="w-[95%] mt-2 space-y-1.5">
-                    {msg.matches.map((m) => (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => {
-                          onRunSearch?.(`${m.division || m.zone} ${m.post || ''}`.trim());
-                          setIsOpen(false);
-                        }}
-                        className="w-full text-left bg-white dark:bg-[#142020] border border-[#0A2E2E]/12 dark:border-white/10 hover:border-[#0D6B5E] rounded-xl p-2.5 transition-all cursor-pointer group"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-bold text-xs text-[#0A2E2E] dark:text-white truncate">
-                            {m.name}
-                          </span>
-                          <span
-                            className={cn(
-                              'text-[10px] font-bold px-1.5 py-0.5 rounded-full shrink-0',
-                              m.isNearby
-                                ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
-                                : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                            )}
+                  <div className="w-[96%] mt-2 space-y-1.5">
+                    {msg.matches.map((m) => {
+                      const mob = user && !m.phoneLocked ? cleanIndianMobile(m.contactMobile) : null;
+                      const waUrl = mob
+                        ? buildWhatsAppTransferUrl(
+                            { ...m, contactMobile: mob },
+                            user
+                              ? {
+                                  name: user.name,
+                                  division: transferRequest?.division,
+                                  zone: transferRequest?.zone,
+                                  post: transferRequest?.post,
+                                  gradePay: transferRequest?.gradePay,
+                                }
+                              : null
+                          )
+                        : null;
+                      const cardData: TransferCardData = {
+                        id: String(m.id || '').replace(/^(pool|reg)-/, ''),
+                        listingType: m.listingType === 'hrms' ? 'hrms' : 'pool',
+                        badgeLabel: m.listingType === 'hrms' ? 'Verified' : 'Active',
+                        name: m.name,
+                        hrmsId: m.hrmsId,
+                        zone: m.zone,
+                        division: m.division,
+                        station: m.station || 'Unspecified',
+                        department: m.department || 'Operating (Traffic)',
+                        post: m.post,
+                        gradePay: String(m.gradePay),
+                        category: m.category,
+                        wantedZones: m.wantedZones || [],
+                        wantedDivisions: m.wantedDivisions || [],
+                        contactMobile: mob || undefined,
+                      };
+                      return (
+                        <div
+                          key={m.id}
+                          className="w-full bg-white dark:bg-[#142020] border border-[#0A2E2E]/12 dark:border-white/10 rounded-xl p-2.5 space-y-1.5"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onRunSearch?.(`${m.division || m.zone} ${m.post || ''}`.trim());
+                              setIsOpen(false);
+                            }}
+                            className="w-full text-left cursor-pointer"
                           >
-                            {m.matchScore ? `${m.matchScore}%` : m.isNearby ? 'Nearby' : 'Exact'}
-                          </span>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-xs text-[#0A2E2E] dark:text-white truncate">
+                                {m.name}
+                              </span>
+                              <span
+                                className={cn(
+                                  'text-[10px] font-bold px-1.5 py-0.5 rounded-full shrink-0',
+                                  m.isNearby
+                                    ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                                    : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                )}
+                              >
+                                {m.matchScore ? `${m.matchScore}%` : m.isNearby ? 'Nearby' : 'Exact'}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1 text-[11px] text-[#0D6B5E] dark:text-teal-300 font-semibold mt-0.5">
+                              <span className="truncate">{m.division || m.zone}</span>
+                              <ArrowRight size={10} className="shrink-0" />
+                              <span className="truncate text-[#C85A26] dark:text-orange-300">
+                                {(m.wantedDivisions?.length ? m.wantedDivisions : m.wantedZones)
+                                  .slice(0, 2)
+                                  .join(', ') || 'Open'}
+                              </span>
+                            </div>
+                            <div className="text-[10px] text-[#5C625F] dark:text-[#98A29E] mt-0.5 truncate">
+                              {m.post} • GP ₹{m.gradePay} • {m.category}
+                            </div>
+                          </button>
+                          <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-[#0A2E2E]/6 dark:border-white/5">
+                            {!user ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onRequireAuth?.('register', 'Sign in free to unlock contact number.');
+                                  setIsOpen(false);
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#0A2E2E] text-white text-[10px] font-bold cursor-pointer"
+                              >
+                                <Lock size={10} /> Unlock Contact
+                              </button>
+                            ) : mob ? (
+                              <>
+                                <a
+                                  href={`tel:+91${mob}`}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#0D6B5E] text-white text-[10px] font-bold font-mono"
+                                >
+                                  <Phone size={10} /> Call
+                                </a>
+                                {waUrl && (
+                                  <a
+                                    href={waUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-600 text-white text-[10px] font-bold"
+                                  >
+                                    <MessageCircle size={10} /> WhatsApp
+                                  </a>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => copyTextWithToast(mob, 'Mobile number')}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#F3EFE7] dark:bg-white/10 text-[#0A2E2E] dark:text-teal-200 text-[10px] font-bold cursor-pointer"
+                                >
+                                  <Copy size={10} />
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onRunSearch?.(`${m.division || m.zone} ${m.post || ''}`.trim());
+                                  setIsOpen(false);
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#0A2E2E] text-white text-[10px] font-bold cursor-pointer"
+                              >
+                                View &amp; Connect <ArrowRight size={10} />
+                              </button>
+                            )}
+                            {onDraftAnnexure && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onDraftAnnexure(cardData);
+                                  setIsOpen(false);
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-orange-200 dark:border-orange-800 text-[#C85A26] text-[10px] font-bold cursor-pointer ml-auto"
+                              >
+                                <FileCheck2 size={10} /> PDF
+                              </button>
+                            )}
+                          </div>
                         </div>
-                        <div className="flex items-center gap-1 text-[11px] text-[#0D6B5E] dark:text-teal-300 font-semibold mt-0.5">
-                          <span className="truncate">{m.division || m.zone}</span>
-                          <ArrowRight size={10} className="shrink-0" />
-                          <span className="truncate text-[#C85A26] dark:text-orange-300">
-                            {(m.wantedDivisions?.length ? m.wantedDivisions : m.wantedZones)
-                              .slice(0, 2)
-                              .join(', ') || 'Open'}
-                          </span>
-                        </div>
-                        <div className="text-[10px] text-[#5C625F] dark:text-[#98A29E] mt-0.5 truncate">
-                          {m.post} • GP ₹{m.gradePay} • {m.category}
-                        </div>
-                      </button>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
 
                 {/* 3-Way Chain mini cards */}
                 {msg.chains && msg.chains.length > 0 && (
-                  <div className="w-[95%] mt-2 space-y-1.5">
+                  <div className="w-[96%] mt-2 space-y-1.5">
                     {msg.chains.map((c: any) => (
                       <button
                         key={c.id}
@@ -557,6 +811,48 @@ export default function AIChatbot({
                   </div>
                 )}
 
+                {/* Structured Step-by-Step "Aage Ka Plan" Roadmap */}
+                {msg.actionPlan && msg.actionPlan.length > 0 && (
+                  <div className="w-[96%] mt-2 rounded-2xl bg-white dark:bg-[#142020] border border-[#0D6B5E]/20 dark:border-teal-800/50 p-3 space-y-2">
+                    <div className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-[#0D6B5E] dark:text-teal-300">
+                      <ListChecks size={13} />
+                      {lang === 'hi' ? 'आगे का पूरा प्लान (Step-by-Step)' : 'Recommended Action Plan'}
+                    </div>
+                    <div className="space-y-2">
+                      {msg.actionPlan.map((ps) => (
+                        <div key={ps.step} className="flex items-start gap-2">
+                          <span className="w-5 h-5 rounded-full bg-[#0A2E2E] dark:bg-teal-600 text-white text-[10px] font-extrabold flex items-center justify-center shrink-0 mt-0.5">
+                            {ps.step}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[11px] font-bold text-[#0A2E2E] dark:text-white leading-tight">
+                              {ps.title}
+                            </div>
+                            <div className="text-[10.5px] text-[#5C625F] dark:text-[#98A29E] leading-snug mt-0.5">
+                              {ps.detail}
+                            </div>
+                            {ps.ctaLabel && ps.ctaAction && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleAction({
+                                    label: ps.ctaLabel!,
+                                    action: ps.ctaAction!,
+                                    target: ps.ctaTarget,
+                                  })
+                                }
+                                className="mt-1 inline-flex items-center gap-1 text-[10px] font-bold text-[#C85A26] hover:underline cursor-pointer"
+                              >
+                                {ps.ctaLabel} <ArrowRight size={10} />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 {/* Quick Action Buttons */}
                 {msg.actions && msg.actions.length > 0 && (
                   <div className="flex flex-wrap gap-1.5 mt-2">
@@ -576,6 +872,26 @@ export default function AIChatbot({
                     ))}
                   </div>
                 )}
+
+                {/* Smart One-Tap Follow-Up Suggestions (latest model message) */}
+                {msg.role === 'model' &&
+                  i === messages.length - 1 &&
+                  !loading &&
+                  msg.followUps &&
+                  msg.followUps.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 mt-2 w-[96%]">
+                      {msg.followUps.map((fq) => (
+                        <button
+                          key={fq}
+                          type="button"
+                          onClick={() => handleSend(fq)}
+                          className="text-[10.5px] bg-[#F3EFE7] dark:bg-white/10 text-[#0A2E2E] dark:text-teal-100 font-semibold px-2.5 py-1 rounded-full border border-[#0A2E2E]/10 hover:bg-[#0D6B5E] hover:text-white transition-colors cursor-pointer text-left"
+                        >
+                          {fq}
+                        </button>
+                      ))}
+                    </div>
+                  )}
               </div>
             ))}
 
@@ -592,8 +908,8 @@ export default function AIChatbot({
           {messages.length === 1 && (
             <div className="px-3 py-2 flex flex-wrap gap-1.5 bg-white dark:bg-[#101818] border-t border-[#0A2E2E]/8 dark:border-white/5">
               {(lang === 'hi'
-                ? ['जयपुर ALP दिखाओ', 'कोटा से जयपुर', 'मेरे मैच दिखाओ', 'SC/ST नियम क्या है?']
-                : ['Jaipur ALP', 'Kota to Jaipur', 'Show my matches', 'Bottom seniority rule?']
+                ? ['जयपुर ALP मैच और पूरा प्लान', 'कोटा से जयपुर 3-वे चेन', 'ALP से Technician mutual हो सकता है?', 'HRMS से apply करने का पूरा प्रोसेस']
+                : ['Jaipur ALP matches & full plan', 'Kota to Jaipur 3-way chain', 'Can ALP mutual with Technician?', 'Full HRMS apply process & PDFs']
               ).map((q) => (
                 <button
                   key={q}
