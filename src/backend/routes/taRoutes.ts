@@ -11,6 +11,7 @@ import {
   buildExcelBuffer,
   buildPdfBuffer,
   buildZipBundleBuffer,
+  calculateAuthoritativeBillSummary,
   extractTaAndContingencyWithAI,
   lookupTrainStatus,
   normalizeBillFormat,
@@ -153,17 +154,73 @@ router.post(
   }
 );
 
+// POST /api/ta/validate — Single authoritative calculation, rule metadata & validation endpoint
+router.post('/validate', optionalAuth, (req: AuthRequest, res: Response) => {
+  try {
+    const body = req.body || {};
+    const profile: ProfilePayload = body.profile || {};
+    const taRows = (Array.isArray(body.taRows) ? body.taRows : Array.isArray(body.travelData?.ta_bill) ? body.travelData.ta_bill : []) as TABillRow[];
+    const contingencyRows = (Array.isArray(body.contingencyRows) ? body.contingencyRows : Array.isArray(body.travelData?.contingency_bill) ? body.travelData.contingency_bill : []) as ContingencyRow[];
+    const summary = calculateAuthoritativeBillSummary({
+      profile,
+      taRows,
+      contingencyRows,
+      eligibleJourneyExpenses: body.eligibleJourneyExpenses,
+      taAdvance: body.taAdvance,
+      previousPayments: body.previousPayments,
+      otherAdjustments: body.otherAdjustments,
+    });
+    return res.json(summary);
+  } catch (err: any) {
+    return res.status(400).json({ message: err?.message || 'Validation failed.' });
+  }
+});
+
 // POST /api/ta/render — Generate official Excel (.xlsx), PDF (.pdf), or ZIP bundle & persist history for logged-in users
 router.post('/render', optionalAuth, async (req: AuthRequest, res: Response) => {
   try {
-    const { profile: rawProfile, travelData, format, billFormat: bodyBillFormat } = req.body || {};
+    const {
+      profile: rawProfile,
+      travelData,
+      format,
+      billFormat: bodyBillFormat,
+      taAdvance,
+      previousPayments,
+      eligibleJourneyExpenses,
+      confirmWarnings,
+    } = req.body || {};
     const taRows = (Array.isArray(travelData?.ta_bill) ? travelData.ta_bill : []) as TABillRow[];
     const contingencyRows = (Array.isArray(travelData?.contingency_bill) ? travelData.contingency_bill : []) as ContingencyRow[];
 
-    const totalTaAmount = taRows.reduce((s, r) => s + (Number(r.amount) || 0), 0);
-    const totalContingencyAmount = contingencyRows.reduce((s, r) => s + (Number(r.amount) || 0), 0);
     const billFormat = normalizeBillFormat(bodyBillFormat ?? rawProfile?.billFormatPreference);
     const profile: ProfilePayload = { ...(rawProfile || {}), billFormatPreference: billFormat };
+
+    const summary = calculateAuthoritativeBillSummary({
+      profile,
+      taRows,
+      contingencyRows,
+      eligibleJourneyExpenses,
+      taAdvance,
+      previousPayments,
+    });
+
+    if (summary.validation.hasErrors) {
+      return res.status(422).json({
+        message: summary.validation.errors[0]?.message || 'Bill contains validation errors that must be fixed before export.',
+        validation: summary.validation,
+      });
+    }
+
+    if (summary.validation.requiresConfirmation && confirmWarnings === false) {
+      return res.status(409).json({
+        message: 'Please review and confirm validation warnings (period mismatch or suspected duplicate receipt) before exporting.',
+        requiresConfirmation: true,
+        validation: summary.validation,
+      });
+    }
+
+    const totalTaAmount = summary.taTotal;
+    const totalContingencyAmount = summary.contingencyTotal;
 
     const recordHistory = async () => {
       if (!req.user?.userId || !isDbConnected()) return;
@@ -177,9 +234,19 @@ router.post('/render', optionalAuth, async (req: AuthRequest, res: Response) => 
           monthYear: profile.monthYear || '',
           billFormat,
           generatedDate: new Date(),
-          totalAmount: totalTaAmount + totalContingencyAmount,
+          totalAmount: summary.grossEligibleTotal,
           taAmount: totalTaAmount,
           contingencyAmount: totalContingencyAmount,
+          taAdvance: summary.taAdvance,
+          previousPayments: summary.previousPayments,
+          netPayable: summary.netPayable,
+          recoveryAmount: summary.recoveryAmount,
+          validationSummary: {
+            hasErrors: summary.validation.hasErrors,
+            hasWarnings: summary.validation.hasWarnings,
+            ruleId: summary.ruleMetadata.ruleId,
+            warningCount: summary.validation.warnings.length,
+          },
           journeyCount: taRows.length,
           contingencyCount: contingencyRows.length,
           snapshot: snapshotForHistory(profile, { ta_bill: taRows, contingency_bill: contingencyRows }),
@@ -191,7 +258,17 @@ router.post('/render', optionalAuth, async (req: AuthRequest, res: Response) => 
 
     const safeName = (profile.employeeName || 'Generated').replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 40) || 'Generated';
     const baseName = `TA_Bill_${billFormat}_${safeName}`;
-    const buildArgs = { profile, taRows, contingencyRows, totalTaAmount, totalContingencyAmount, billFormat };
+    const buildArgs = {
+      profile,
+      taRows,
+      contingencyRows,
+      totalTaAmount,
+      totalContingencyAmount,
+      eligibleJourneyExpenses: summary.eligibleJourneyExpenses,
+      taAdvance: summary.taAdvance,
+      previousPayments: summary.previousPayments,
+      billFormat,
+    };
 
     if (format === 'zip') {
       const zipBuf = await buildZipBundleBuffer(buildArgs, baseName);
@@ -239,6 +316,10 @@ router.get('/history', authenticateJWT, requireDb, async (req: AuthRequest, res:
         taAmount: b.taAmount,
         contingencyAmount: b.contingencyAmount,
         totalAmount: b.totalAmount,
+        taAdvance: b.taAdvance || 0,
+        previousPayments: b.previousPayments || 0,
+        netPayable: typeof b.netPayable === 'number' ? b.netPayable : b.totalAmount,
+        recoveryAmount: b.recoveryAmount || 0,
         journeyCount: b.journeyCount,
         contingencyCount: b.contingencyCount,
         hasSnapshot: Boolean(b.snapshot?.travelData),
@@ -264,10 +345,24 @@ router.get('/history/:id/file', authenticateJWT, requireDb, async (req: AuthRequ
     const profile: ProfilePayload = bill.snapshot.profile || {};
     const taRows: TABillRow[] = bill.snapshot.travelData.ta_bill || [];
     const contingencyRows: ContingencyRow[] = bill.snapshot.travelData.contingency_bill || [];
-    const totalTaAmount = taRows.reduce((s, r) => s + (Number(r.amount) || 0), 0);
-    const totalContingencyAmount = contingencyRows.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+    const summary = calculateAuthoritativeBillSummary({
+      profile,
+      taRows,
+      contingencyRows,
+      taAdvance: bill.taAdvance || 0,
+      previousPayments: bill.previousPayments || 0,
+    });
     const billFormat = normalizeBillFormat(bill.billFormat || profile.billFormatPreference);
-    const buildArgs = { profile, taRows, contingencyRows, totalTaAmount, totalContingencyAmount, billFormat };
+    const buildArgs = {
+      profile,
+      taRows,
+      contingencyRows,
+      totalTaAmount: summary.taTotal,
+      totalContingencyAmount: summary.contingencyTotal,
+      taAdvance: summary.taAdvance,
+      previousPayments: summary.previousPayments,
+      billFormat,
+    };
     const safeName = (bill.employeeName || 'TA_Bill').replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 40) || 'TA_Bill';
     const baseName = `TA_Bill_${billFormat}_${safeName}`;
     const fmt = String(req.query.format || 'xlsx').toLowerCase();

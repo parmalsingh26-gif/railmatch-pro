@@ -1,0 +1,1505 @@
+/**
+ * Authoritative Indian Railways TA & Contingency Calculation and Validation Engine.
+ * - Uses Asia/Kolkata (IST, UTC+05:30, no DST) explicitly for all timestamp arithmetic.
+ * - Primary elapsed-time unit is exact integer minutes (never rounded decimal hours).
+ * - Never writes synthetic `23:59` into actual arrival/departure fields.
+ * - Rule-driven Daily Allowance with explicit circular IDs, effective dates &
+ *   "RULE VERIFICATION REQUIRED" fallback when an official rule is unavailable.
+ * - Zero dependency on system clock.
+ */
+
+export const IST_OFFSET_MINUTES = 330; // +05:30
+export const MINUTES_PER_DAY = 1440;
+
+export interface ParsedDate {
+  year: number;
+  month: number; // 1-12
+  day: number; // 1-31
+  iso: string; // YYYY-MM-DD
+  display: string; // DD/MM/YYYY
+}
+
+export interface DurationBreakdown {
+  totalMinutes: number;
+  hours: number;
+  minutes: number;
+  formatted: string; // e.g. "14 hours 30 minutes"
+}
+
+export interface CalendarDaySegment {
+  dateIso: string;
+  displayDate: string;
+  startMinuteOfDay: number; // 0..1439
+  endMinuteOfDay: number; // 1..1440 (1440 = midnight boundary, internal only)
+  durationMinutes: number;
+  crossesStartBoundary: boolean;
+  crossesEndBoundary: boolean;
+}
+
+export interface ValidationIssue {
+  code: string;
+  severity: 'error' | 'warning';
+  message: string;
+  field?: string;
+  rowIndex?: number;
+  resolution?: string;
+}
+
+export interface JourneyStageInput {
+  id?: string;
+  stageType?: 'travel' | 'wait' | 'work' | 'halt';
+  trainNo?: string;
+  from: string;
+  to: string;
+  departureDate: string;
+  departureTime: string;
+  arrivalDate: string;
+  arrivalTime: string;
+  scheduledDepartureDate?: string;
+  scheduledDepartureTime?: string;
+  scheduledArrivalDate?: string;
+  scheduledArrivalTime?: string;
+  objectOfJourney?: string;
+  isCancelled?: boolean;
+  within8Km?: boolean;
+  onLeave?: boolean;
+  freeBoarding?: boolean;
+  freeLodging?: boolean;
+}
+
+export interface EvaluatedStage {
+  index: number;
+  id?: string;
+  stageType: 'travel' | 'wait' | 'work' | 'halt';
+  trainNo?: string;
+  from: string;
+  to: string;
+  actualDepartureIso: string | null;
+  actualArrivalIso: string | null;
+  scheduledDepartureIso: string | null;
+  scheduledArrivalIso: string | null;
+  delayDepartureMinutes: number | null;
+  duration: DurationBreakdown | null;
+  segments: CalendarDaySegment[];
+  objectOfJourney?: string;
+  isCancelled: boolean;
+  issues: ValidationIssue[];
+}
+
+export interface TimelineEvaluationResult {
+  valid: boolean;
+  stages: EvaluatedStage[];
+  waitingIntervals: Array<{
+    afterStageIndex: number;
+    beforeStageIndex: number;
+    station: string;
+    startIso: string;
+    endIso: string;
+    duration: DurationBreakdown;
+    classification: 'waiting' | 'destination_interval' | 'hq_return_gap' | 'unclassified_gap';
+  }>;
+  trips: Array<{
+    tripIndex: number;
+    stageIndices: number[];
+    startIso: string | null;
+    endIso: string | null;
+    totalElapsed: DurationBreakdown;
+  }>;
+  totalTravelDuration: DurationBreakdown;
+  totalWaitingDuration: DurationBreakdown;
+  totalElapsedDuration: DurationBreakdown;
+  calendarDayTotals: Array<{
+    dateIso: string;
+    displayDate: string;
+    eligibleMinutes: number;
+    eligibleDuration: DurationBreakdown;
+    segmentCount: number;
+    isLeapDay: boolean;
+    within8Km: boolean;
+    onLeave: boolean;
+    freeBoarding: boolean;
+    freeLodging: boolean;
+  }>;
+  errors: ValidationIssue[];
+  warnings: ValidationIssue[];
+}
+
+export interface TaRuleSlab {
+  minMinutesExclusive: number | null; // null means 0 inclusive
+  maxMinutesInclusive: number | null; // null means unbounded
+  percentage: number;
+  label: string;
+}
+
+export interface TaRuleTable {
+  ruleId: string;
+  source: string;
+  effectiveFrom: string; // YYYY-MM-DD inclusive
+  effectiveTo: string | null; // YYYY-MM-DD inclusive or null if open
+  payLevelDailyRates: Record<string, number>;
+  absenceSlabs: TaRuleSlab[];
+  slabSource: string;
+}
+
+/**
+ * Explicitly sourced Indian Railways 7th CPC Daily Allowance rule tables.
+ * Keep every rate, slab, effective date, and source transparent and auditable.
+ */
+export const OFFICIAL_TA_RULE_TABLES: TaRuleTable[] = [
+  {
+    ruleId: 'RBE-35-2024-DA50',
+    source: '7th CPC Daily Allowance +25% revision w.e.f. 01.01.2024 (DA >= 50%; MoF/DoE & Railway Board RBE 35/2024)',
+    effectiveFrom: '2024-01-01',
+    effectiveTo: null,
+    payLevelDailyRates: {
+      '1': 625,
+      '2': 625,
+      '3': 625,
+      '4': 625,
+      '5': 625,
+      '6': 1000,
+      '7': 1000,
+      '8': 1000,
+      '9': 1125,
+      '10': 1125,
+      '11': 1125,
+      '12': 1250,
+      '13': 1250,
+      '14': 1500,
+      '15': 1500,
+      '16': 1500,
+      '17': 1500,
+      '18': 1500,
+    },
+    absenceSlabs: [
+      { minMinutesExclusive: null, maxMinutesInclusive: 359, percentage: 30, label: 'Absence < 6 hours (30%)' },
+      { minMinutesExclusive: 359, maxMinutesInclusive: 720, percentage: 70, label: 'Absence 6 to 12 hours (70%)' },
+      { minMinutesExclusive: 720, maxMinutesInclusive: null, percentage: 100, label: 'Absence > 12 hours (100%)' },
+    ],
+    slabSource: 'IREC Vol-II Rule 1617 / Railway Board RBE 103/2017 (calendar-day absence slabs)',
+  },
+  {
+    ruleId: 'RBE-103-2017-7CPC',
+    source: '7th CPC Daily Allowance initial implementation w.e.f. 01.07.2017 (Railway Board RBE 103/2017)',
+    effectiveFrom: '2017-07-01',
+    effectiveTo: '2023-12-31',
+    payLevelDailyRates: {
+      '1': 500,
+      '2': 500,
+      '3': 500,
+      '4': 500,
+      '5': 500,
+      '6': 800,
+      '7': 800,
+      '8': 800,
+      '9': 900,
+      '10': 900,
+      '11': 900,
+      '12': 1000,
+      '13': 1000,
+      '14': 1200,
+      '15': 1200,
+      '16': 1200,
+      '17': 1200,
+      '18': 1200,
+    },
+    absenceSlabs: [
+      { minMinutesExclusive: null, maxMinutesInclusive: 359, percentage: 30, label: 'Absence < 6 hours (30%)' },
+      { minMinutesExclusive: 359, maxMinutesInclusive: 720, percentage: 70, label: 'Absence 6 to 12 hours (70%)' },
+      { minMinutesExclusive: 720, maxMinutesInclusive: null, percentage: 100, label: 'Absence > 12 hours (100%)' },
+    ],
+    slabSource: 'IREC Vol-II Rule 1617 / Railway Board RBE 103/2017 (calendar-day absence slabs)',
+  },
+];
+
+export interface DailyAllowanceResult {
+  status: 'VERIFIED' | 'RULE_VERIFICATION_REQUIRED';
+  message: string;
+  ruleId: string | null;
+  ruleSource: string | null;
+  effectiveFrom: string | null;
+  slabSource: string | null;
+  travelDateIso: string | null;
+  payLevel: string | null;
+  baseRate: number | null;
+  eligibleMinutes: number;
+  eligibleDuration: DurationBreakdown;
+  percentage: number | null;
+  hospitalityFactor: number;
+  formula: string;
+  amount: number | null;
+}
+
+export type ContingencyCategory = 'local_conveyance' | 'fixed_office' | 'lodging' | 'other';
+
+export interface ValidatableContingencyRow {
+  date?: string;
+  particulars?: string;
+  category?: ContingencyCategory | string;
+  km?: string | number;
+  rate?: string | number;
+  amount?: number | string;
+  receiptNo?: string;
+  attachmentName?: string;
+  approvalStatus?: string;
+  budgetHead?: string;
+}
+
+export interface ContingencyValidationResult {
+  rows: Array<ValidatableContingencyRow & {
+    parsedDateIso: string | null;
+    inferredCategory: ContingencyCategory;
+    numericAmount: number;
+    isSuspectedDuplicate: boolean;
+    duplicateOfIndex: number | null;
+    issues: ValidationIssue[];
+  }>;
+  rawTotal: number;
+  uniqueVerifiedTotal: number;
+  duplicateTotal: number;
+  duplicateCount: number;
+  errors: ValidationIssue[];
+  warnings: ValidationIssue[];
+}
+
+export interface BillMonthCheckResult {
+  selectedMonthYear: string;
+  parsedYear: number | null;
+  parsedMonth: number | null;
+  mismatches: Array<{
+    source: 'ta' | 'contingency';
+    rowIndex: number;
+    dateRaw: string;
+    dateIso: string;
+    message: string;
+  }>;
+  warnings: ValidationIssue[];
+}
+
+export interface AuthoritativeBillSummary {
+  taTotal: number;
+  taAmountInWords: string;
+  contingencyTotal: number;
+  contingencyUniqueTotal: number;
+  contingencyAmountInWords: string;
+  eligibleJourneyExpenses: number;
+  grossEligibleTotal: number;
+  grossTotalInWords: string;
+  taAdvance: number;
+  previousPayments: number;
+  otherAdjustments: number;
+  totalDeductions: number;
+  netPayable: number;
+  netPayableInWords: string;
+  recoveryAmount: number;
+  recoveryAmountInWords: string;
+  ruleMetadata: {
+    status: 'VERIFIED' | 'RULE_VERIFICATION_REQUIRED';
+    ruleId: string | null;
+    ruleSource: string | null;
+    effectiveFrom: string | null;
+    payLevel: string | null;
+    baseRate: number | null;
+  };
+  validation: {
+    valid: boolean;
+    hasErrors: boolean;
+    hasWarnings: boolean;
+    requiresConfirmation: boolean;
+    errors: ValidationIssue[];
+    warnings: ValidationIssue[];
+    periodMismatches: BillMonthCheckResult['mismatches'];
+    duplicateReceipts: Array<{
+      rowIndex: number;
+      duplicateOfIndex: number;
+      date: string;
+      particulars: string;
+      receiptNo?: string;
+      amount: number;
+    }>;
+  };
+  rowBreakdowns: Array<{
+    rowIndex: number;
+    date: string;
+    parsedDateIso: string | null;
+    departureTime: string;
+    arrivalTime: string;
+    amount: number;
+    taPercentage: string;
+    absenceHours: number;
+    ruleStatus: 'VERIFIED' | 'RULE_VERIFICATION_REQUIRED';
+    formula: string;
+  }>;
+}
+
+const MONTH_NAMES: Record<string, number> = {
+  jan: 1, january: 1,
+  feb: 2, february: 2,
+  mar: 3, march: 3,
+  apr: 4, april: 4,
+  may: 5,
+  jun: 6, june: 6,
+  jul: 7, july: 7,
+  aug: 8, august: 8,
+  sep: 9, sept: 9, september: 9,
+  oct: 10, october: 10,
+  nov: 11, november: 11,
+  dec: 12, december: 12,
+};
+
+export function round2(n: number): number {
+  return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+}
+
+export function isLeapYear(year: number): boolean {
+  return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+}
+
+function daysInMonth(year: number, month: number): number {
+  if (month === 2) return isLeapYear(year) ? 29 : 28;
+  if ([4, 6, 9, 11].includes(month)) return 30;
+  return 31;
+}
+
+function makeParsedDate(year: number, month: number, day: number): ParsedDate | null {
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return null;
+  if (year < 1900 || year > 2200) return null;
+  if (month < 1 || month > 12) return null;
+  if (day < 1 || day > daysInMonth(year, month)) return null;
+  const yy = String(year).padStart(4, '0');
+  const mm = String(month).padStart(2, '0');
+  const dd = String(day).padStart(2, '0');
+  return { year, month, day, iso: `${yy}-${mm}-${dd}`, display: `${dd}/${mm}/${yy}` };
+}
+
+/**
+ * Parse a calendar date strictly without rollover (e.g. 2027-02-29 returns null).
+ */
+export function parseIndiaDate(raw?: string | null): ParsedDate | null {
+  if (!raw) return null;
+  const s = String(raw).trim();
+  if (!s || s === '-' || /^n\/?a$/i.test(s)) return null;
+
+  // YYYY-MM-DD or YYYY/MM/DD
+  let m = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
+  if (m) {
+    return makeParsedDate(parseInt(m[1], 10), parseInt(m[2], 10), parseInt(m[3], 10));
+  }
+
+  // DD/MM/YYYY or DD-MM-YYYY or DD.MM.YYYY
+  m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
+  if (m) {
+    return makeParsedDate(parseInt(m[3], 10), parseInt(m[2], 10), parseInt(m[1], 10));
+  }
+
+  // DD/MM/YY
+  m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2})$/);
+  if (m) {
+    const yy = parseInt(m[3], 10);
+    return makeParsedDate(yy >= 70 ? 1900 + yy : 2000 + yy, parseInt(m[2], 10), parseInt(m[1], 10));
+  }
+
+  // "5 January 2027" or "28 Feb 2028"
+  m = s.match(/^(\d{1,2})\s+([A-Za-z]+),?\s+(\d{4})$/);
+  if (m) {
+    const mon = MONTH_NAMES[m[2].toLowerCase()];
+    if (mon) return makeParsedDate(parseInt(m[3], 10), mon, parseInt(m[1], 10));
+  }
+
+  // "January 5, 2027"
+  m = s.match(/^([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{4})$/);
+  if (m) {
+    const mon = MONTH_NAMES[m[1].toLowerCase()];
+    if (mon) return makeParsedDate(parseInt(m[3], 10), mon, parseInt(m[2], 10));
+  }
+
+  return null;
+}
+
+/**
+ * Parse strict 24-hour HH:MM time (00:00 through 23:59) to integer minutes since midnight.
+ */
+export function parseIndiaTime(raw?: string | null): number | null {
+  if (!raw) return null;
+  const s = String(raw).trim();
+  if (!s || s === '-' || /^n\/?a$/i.test(s)) return null;
+
+  const m = s.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  if (!m) return null;
+  const hh = parseInt(m[1], 10);
+  const mm = parseInt(m[2], 10);
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return null;
+  return hh * 60 + mm;
+}
+
+/**
+ * Convert a calendar date + time in Asia/Kolkata (UTC+05:30) to absolute epoch minutes.
+ */
+export function toIstEpochMinutes(dateStr: string, timeStr: string): number | null {
+  const d = parseIndiaDate(dateStr);
+  const t = parseIndiaTime(timeStr);
+  if (!d || t === null) return null;
+  // Date.UTC treats fields deterministically with zero local-timezone interference
+  const utcMs = Date.UTC(d.year, d.month - 1, d.day, 0, t, 0) - IST_OFFSET_MINUTES * 60_000;
+  return Math.round(utcMs / 60_000);
+}
+
+/**
+ * Convert IST epoch minutes back to ISO timestamp string with explicit +05:30 offset.
+ */
+export function istEpochMinutesToIso(epochMin: number): string {
+  const shiftedMs = (epochMin + IST_OFFSET_MINUTES) * 60_000;
+  const dt = new Date(shiftedMs);
+  const yy = String(dt.getUTCFullYear()).padStart(4, '0');
+  const mo = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const da = String(dt.getUTCDate()).padStart(2, '0');
+  const hh = String(dt.getUTCHours()).padStart(2, '0');
+  const mi = String(dt.getUTCMinutes()).padStart(2, '0');
+  return `${yy}-${mo}-${da}T${hh}:${mi}:00+05:30`;
+}
+
+function istEpochMinutesToDate(epochMin: number): ParsedDate {
+  const shiftedMs = (epochMin + IST_OFFSET_MINUTES) * 60_000;
+  const dt = new Date(shiftedMs);
+  return {
+    year: dt.getUTCFullYear(),
+    month: dt.getUTCMonth() + 1,
+    day: dt.getUTCDate(),
+    iso: `${String(dt.getUTCFullYear()).padStart(4, '0')}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`,
+    display: `${String(dt.getUTCDate()).padStart(2, '0')}/${String(dt.getUTCMonth() + 1).padStart(2, '0')}/${String(dt.getUTCFullYear()).padStart(4, '0')}`,
+  };
+}
+
+function startOfIstDayEpochMinutes(epochMin: number): number {
+  const d = istEpochMinutesToDate(epochMin);
+  return Math.round((Date.UTC(d.year, d.month - 1, d.day, 0, 0, 0) - IST_OFFSET_MINUTES * 60_000) / 60_000);
+}
+
+export function formatDurationHM(totalMinutes: number): DurationBreakdown {
+  const safe = Math.max(0, Math.round(totalMinutes));
+  const hours = Math.floor(safe / 60);
+  const minutes = safe % 60;
+  const hPart = hours === 1 ? '1 hour' : `${hours} hours`;
+  const mPart = minutes === 1 ? '1 minute' : `${minutes} minutes`;
+  const formatted =
+    hours > 0 && minutes > 0 ? `${hPart} ${mPart}` : hours > 0 ? hPart : minutes > 0 ? mPart : '0 minutes';
+  return { totalMinutes: safe, hours, minutes, formatted };
+}
+
+/**
+ * Split an IST interval [startMin, endMin) into exact calendar-day segments
+ * without altering the caller's actual departure or arrival timestamps.
+ */
+export function splitJourneyIntoCalendarDays(startMin: number, endMin: number): CalendarDaySegment[] {
+  if (!Number.isFinite(startMin) || !Number.isFinite(endMin) || endMin <= startMin) return [];
+  const segments: CalendarDaySegment[] = [];
+  let cursor = startMin;
+  while (cursor < endMin) {
+    const dayStart = startOfIstDayEpochMinutes(cursor);
+    const nextDayStart = dayStart + MINUTES_PER_DAY;
+    const segEnd = Math.min(endMin, nextDayStart);
+    const d = istEpochMinutesToDate(cursor);
+    segments.push({
+      dateIso: d.iso,
+      displayDate: d.display,
+      startMinuteOfDay: cursor - dayStart,
+      endMinuteOfDay: segEnd - dayStart,
+      durationMinutes: segEnd - cursor,
+      crossesStartBoundary: cursor === dayStart && cursor > startMin,
+      crossesEndBoundary: segEnd === nextDayStart && segEnd < endMin,
+    });
+    cursor = segEnd;
+  }
+  return segments;
+}
+
+/**
+ * Merge overlapping minute intervals within a single calendar day so elapsed
+ * duration is NEVER double-counted across multiple segments or stages.
+ */
+function unionMinutes(intervals: Array<[number, number]>): number {
+  if (!intervals.length) return 0;
+  const sorted = [...intervals].sort((a, b) => a[0] - b[0]);
+  let total = 0;
+  let [curStart, curEnd] = sorted[0];
+  for (let i = 1; i < sorted.length; i++) {
+    const [s, e] = sorted[i];
+    if (s <= curEnd) {
+      curEnd = Math.max(curEnd, e);
+    } else {
+      total += Math.max(0, curEnd - curStart);
+      curStart = s;
+      curEnd = e;
+    }
+  }
+  total += Math.max(0, curEnd - curStart);
+  return Math.min(MINUTES_PER_DAY, total);
+}
+
+function normStation(s?: string): string {
+  return String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+/**
+ * Evaluate a multi-stage railway journey timeline accurately in IST.
+ * Keeps every stage separate, distinguishes waiting/work/travel periods,
+ * separates scheduled vs actual times, handles leap days & overnight splits,
+ * and flags contradictory or missing information instead of guessing.
+ */
+export function evaluateJourneyTimeline(
+  rawStages: JourneyStageInput[],
+  options: { headquarter?: string } = {}
+): TimelineEvaluationResult {
+  const hqNorm = normStation(options.headquarter);
+  const errors: ValidationIssue[] = [];
+  const warnings: ValidationIssue[] = [];
+  const stages: EvaluatedStage[] = [];
+  const perDayMeta = new Map<
+    string,
+    {
+      displayDate: string;
+      intervals: Array<[number, number]>;
+      segmentCount: number;
+      isLeapDay: boolean;
+      within8Km: boolean;
+      onLeave: boolean;
+      freeBoarding: boolean;
+      freeLodging: boolean;
+    }
+  >();
+
+  let totalTravelMin = 0;
+  const stageBounds: Array<{ idx: number; start: number | null; end: number | null; stage: JourneyStageInput; stageType: 'travel' | 'wait' | 'work' | 'halt' }> = [];
+
+  for (let idx = 0; idx < rawStages.length; idx++) {
+    const s = rawStages[idx];
+    const stageType = s.stageType || 'travel';
+    const stageIssues: ValidationIssue[] = [];
+
+    if (s.departureTime?.trim() === '23:59') {
+      stageIssues.push({
+        code: 'SYNTHETIC_2359_TIMESTAMP',
+        severity: 'warning',
+        message: `Stage ${idx + 1}: Departure time is recorded as 23:59. Verify that this is the actual departure time and not an internal midnight marker.`,
+        field: 'departureTime',
+        rowIndex: idx,
+      });
+    }
+    if (s.arrivalTime?.trim() === '23:59') {
+      stageIssues.push({
+        code: 'SYNTHETIC_2359_TIMESTAMP',
+        severity: 'warning',
+        message: `Stage ${idx + 1}: Arrival time is recorded as 23:59. Verify that this is the actual arrival time and not an internal midnight marker.`,
+        field: 'arrivalTime',
+        rowIndex: idx,
+      });
+    }
+
+    const depParsedDate = parseIndiaDate(s.departureDate);
+    const arrParsedDate = parseIndiaDate(s.arrivalDate);
+    const depTimeMin = parseIndiaTime(s.departureTime);
+    const arrTimeMin = parseIndiaTime(s.arrivalTime);
+
+    if (!s.isCancelled) {
+      if (!depParsedDate || depTimeMin === null) {
+        stageIssues.push({
+          code: 'INVALID_DEPARTURE_TIMESTAMP',
+          severity: 'error',
+          message: `Stage ${idx + 1}: Invalid or missing departure date/time (${s.departureDate} ${s.departureTime}).`,
+          field: 'departureDate',
+          rowIndex: idx,
+        });
+      }
+      if (!arrParsedDate || arrTimeMin === null) {
+        stageIssues.push({
+          code: 'INVALID_ARRIVAL_TIMESTAMP',
+          severity: 'error',
+          message: `Stage ${idx + 1}: Invalid or missing arrival date/time (${s.arrivalDate} ${s.arrivalTime}).`,
+          field: 'arrivalDate',
+          rowIndex: idx,
+        });
+      }
+    }
+
+    const startMin = !s.isCancelled && depParsedDate && depTimeMin !== null ? toIstEpochMinutes(s.departureDate, s.departureTime) : null;
+    const endMin = !s.isCancelled && arrParsedDate && arrTimeMin !== null ? toIstEpochMinutes(s.arrivalDate, s.arrivalTime) : null;
+
+    let schedDepIso: string | null = null;
+    let schedArrIso: string | null = null;
+    let delayDepMin: number | null = null;
+
+    if (s.scheduledDepartureDate && s.scheduledDepartureTime) {
+      const sd = toIstEpochMinutes(s.scheduledDepartureDate, s.scheduledDepartureTime);
+      if (sd !== null) {
+        schedDepIso = istEpochMinutesToIso(sd);
+        if (startMin !== null) delayDepMin = startMin - sd;
+      }
+    }
+    if (s.scheduledArrivalDate && s.scheduledArrivalTime) {
+      const sa = toIstEpochMinutes(s.scheduledArrivalDate, s.scheduledArrivalTime);
+      if (sa !== null) schedArrIso = istEpochMinutesToIso(sa);
+    }
+
+    let duration: DurationBreakdown | null = null;
+    let segments: CalendarDaySegment[] = [];
+
+    if (startMin !== null && endMin !== null) {
+      if (endMin < startMin) {
+        stageIssues.push({
+          code: 'CONTRADICTORY_TIMESTAMP',
+          severity: 'error',
+          message: `Stage ${idx + 1}: Arrival (${arrParsedDate?.display} ${s.arrivalTime}) is earlier than departure (${depParsedDate?.display} ${s.departureTime}). Please verify dates — the engine will not assume a next-day arrival.`,
+          field: 'arrivalDate',
+          rowIndex: idx,
+          resolution: 'Correct the departure or arrival date/time so arrival is on or after departure.',
+        });
+      } else {
+        const diff = endMin - startMin;
+        duration = formatDurationHM(diff);
+        segments = splitJourneyIntoCalendarDays(startMin, endMin);
+        if (stageType === 'travel') totalTravelMin += diff;
+
+        for (const seg of segments) {
+          const prev = perDayMeta.get(seg.dateIso) || {
+            displayDate: seg.displayDate,
+            intervals: [],
+            segmentCount: 0,
+            isLeapDay: seg.dateIso.endsWith('-02-29'),
+            within8Km: Boolean(s.within8Km),
+            onLeave: Boolean(s.onLeave),
+            freeBoarding: Boolean(s.freeBoarding),
+            freeLodging: Boolean(s.freeLodging),
+          };
+          if (!s.within8Km && !s.onLeave) {
+            prev.intervals.push([seg.startMinuteOfDay, seg.endMinuteOfDay]);
+          }
+          prev.segmentCount += 1;
+          prev.within8Km = prev.within8Km && Boolean(s.within8Km);
+          prev.onLeave = prev.onLeave && Boolean(s.onLeave);
+          prev.freeBoarding = prev.freeBoarding || Boolean(s.freeBoarding);
+          prev.freeLodging = prev.freeLodging || Boolean(s.freeLodging);
+          perDayMeta.set(seg.dateIso, prev);
+        }
+      }
+    }
+
+    for (const issue of stageIssues) {
+      if (issue.severity === 'error') errors.push(issue);
+      else warnings.push(issue);
+    }
+
+    stages.push({
+      index: idx,
+      id: s.id,
+      stageType,
+      trainNo: s.trainNo,
+      from: s.from,
+      to: s.to,
+      actualDepartureIso: startMin !== null ? istEpochMinutesToIso(startMin) : null,
+      actualArrivalIso: endMin !== null ? istEpochMinutesToIso(endMin) : null,
+      scheduledDepartureIso: schedDepIso,
+      scheduledArrivalIso: schedArrIso,
+      delayDepartureMinutes: delayDepMin,
+      duration,
+      segments,
+      objectOfJourney: s.objectOfJourney,
+      isCancelled: Boolean(s.isCancelled),
+      issues: stageIssues,
+    });
+
+    if (!s.isCancelled && startMin !== null && endMin !== null && endMin >= startMin) {
+      stageBounds.push({ idx, start: startMin, end: endMin, stage: s, stageType });
+    }
+  }
+
+  // Group stages into independent trips (split whenever employee returns to HQ)
+  const sorted = [...stageBounds].sort((a, b) => (a.start ?? 0) - (b.start ?? 0));
+  const waitingIntervals: TimelineEvaluationResult['waitingIntervals'] = [];
+  const trips: TimelineEvaluationResult['trips'] = [];
+  let totalWaitingMin = 0;
+
+  let currentTripStages: typeof sorted = [];
+  for (let i = 0; i < sorted.length; i++) {
+    const cur = sorted[i];
+    if (currentTripStages.length === 0) {
+      currentTripStages.push(cur);
+    } else {
+      const prev = currentTripStages[currentTripStages.length - 1];
+      const gapStart = prev.end!;
+      const gapEnd = cur.start!;
+
+      const prevReturnedToHq = Boolean(hqNorm && normStation(prev.stage.to) === hqNorm);
+      const curStartsAtHq = Boolean(hqNorm && normStation(cur.stage.from) === hqNorm);
+
+      if (gapEnd < gapStart) {
+        errors.push({
+          code: 'OVERLAPPING_STAGES',
+          severity: 'error',
+          message: `Stage ${cur.idx + 1} departs before Stage ${prev.idx + 1} arrives.`,
+          rowIndex: cur.idx,
+        });
+      }
+
+      if (prevReturnedToHq && curStartsAtHq) {
+        // Independent trip separated by return to HQ — DO NOT merge!
+        const first = currentTripStages[0];
+        const last = currentTripStages[currentTripStages.length - 1];
+        trips.push({
+          tripIndex: trips.length,
+          stageIndices: currentTripStages.map((x) => x.idx),
+          startIso: istEpochMinutesToIso(first.start!),
+          endIso: istEpochMinutesToIso(last.end!),
+          totalElapsed: formatDurationHM(last.end! - first.start!),
+        });
+        currentTripStages = [cur];
+        continue;
+      }
+
+      if (gapEnd > gapStart) {
+        const gapMin = gapEnd - gapStart;
+        const station = cur.stage.from || prev.stage.to;
+        const sameCity = normStation(prev.stage.to) === normStation(cur.stage.from);
+        const isConnectingTrain = Boolean(prev.stage.trainNo && cur.stage.trainNo && gapMin <= 240 && sameCity);
+        const isLongUnexplainedGap = !sameCity || gapMin > 24 * 60;
+
+        let classification: TimelineEvaluationResult['waitingIntervals'][number]['classification'] = 'waiting';
+        if (isConnectingTrain) classification = 'waiting';
+        else if (sameCity && gapMin <= 24 * 60) classification = 'destination_interval';
+        else if (isLongUnexplainedGap) classification = 'unclassified_gap';
+
+        waitingIntervals.push({
+          afterStageIndex: prev.idx,
+          beforeStageIndex: cur.idx,
+          station,
+          startIso: istEpochMinutesToIso(gapStart),
+          endIso: istEpochMinutesToIso(gapEnd),
+          duration: formatDurationHM(gapMin),
+          classification,
+        });
+        totalWaitingMin += gapMin;
+
+        // Add away-from-HQ waiting/destination intervals into daily coverage (no double count via unionMinutes)
+        if (!prevReturnedToHq && !cur.stage.within8Km && !cur.stage.onLeave) {
+          const gapSegs = splitJourneyIntoCalendarDays(gapStart, gapEnd);
+          for (const seg of gapSegs) {
+            const existing = perDayMeta.get(seg.dateIso) || {
+              displayDate: seg.displayDate,
+              intervals: [],
+              segmentCount: 0,
+              isLeapDay: seg.dateIso.endsWith('-02-29'),
+              within8Km: false,
+              onLeave: false,
+              freeBoarding: false,
+              freeLodging: false,
+            };
+            existing.intervals.push([seg.startMinuteOfDay, seg.endMinuteOfDay]);
+            perDayMeta.set(seg.dateIso, existing);
+          }
+        }
+
+        if (isLongUnexplainedGap) {
+          warnings.push({
+            code: 'MISSING_OFFICIAL_WORK_INFO',
+            severity: 'warning',
+            message: `Gap of ${formatDurationHM(gapMin).formatted} between Stage ${prev.idx + 1} (${prev.stage.to}) and Stage ${cur.idx + 1} (${cur.stage.from}) has no recorded official-work, halt, or transfer stage.`,
+            rowIndex: cur.idx,
+            resolution: 'Add the missing work/halt/connecting stage details instead of assuming continuous duty.',
+          });
+        }
+      }
+
+      currentTripStages.push(cur);
+    }
+  }
+
+  if (currentTripStages.length > 0) {
+    const first = currentTripStages[0];
+    const last = currentTripStages[currentTripStages.length - 1];
+    trips.push({
+      tripIndex: trips.length,
+      stageIndices: currentTripStages.map((x) => x.idx),
+      startIso: istEpochMinutesToIso(first.start!),
+      endIso: istEpochMinutesToIso(last.end!),
+      totalElapsed: formatDurationHM(last.end! - first.start!),
+    });
+  }
+
+  const totalElapsedMin = trips.reduce((sum, t) => sum + t.totalElapsed.totalMinutes, 0);
+
+  const calendarDayTotals = Array.from(perDayMeta.entries())
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([dateIso, info]) => {
+      const eligibleMinutes = unionMinutes(info.intervals);
+      return {
+        dateIso,
+        displayDate: info.displayDate,
+        eligibleMinutes,
+        eligibleDuration: formatDurationHM(eligibleMinutes),
+        segmentCount: info.segmentCount,
+        isLeapDay: info.isLeapDay,
+        within8Km: info.within8Km,
+        onLeave: info.onLeave,
+        freeBoarding: info.freeBoarding,
+        freeLodging: info.freeLodging,
+      };
+    });
+
+  return {
+    valid: errors.length === 0,
+    stages,
+    waitingIntervals,
+    trips,
+    totalTravelDuration: formatDurationHM(totalTravelMin),
+    totalWaitingDuration: formatDurationHM(totalWaitingMin),
+    totalElapsedDuration: formatDurationHM(totalElapsedMin),
+    calendarDayTotals,
+    errors,
+    warnings,
+  };
+}
+
+export function extractPayLevelNumber(payLevel?: string | null): string | null {
+  const m = String(payLevel || '').match(/\b(\d{1,2})\b/);
+  if (!m) return null;
+  const n = parseInt(m[1], 10);
+  return n >= 1 && n <= 18 ? String(n) : null;
+}
+
+export function resolveTaRuleForDate(
+  travelDateIso: string | null,
+  ruleTables: TaRuleTable[] = OFFICIAL_TA_RULE_TABLES
+): TaRuleTable | null {
+  if (!travelDateIso) return null;
+  for (const table of ruleTables) {
+    if (travelDateIso >= table.effectiveFrom && (!table.effectiveTo || travelDateIso <= table.effectiveTo)) {
+      return table;
+    }
+  }
+  return null;
+}
+
+export function getDailyTaBaseRate(payLevel?: string, effectiveDateIso = '2026-01-01'): number {
+  const lvl = extractPayLevelNumber(payLevel);
+  const rule = resolveTaRuleForDate(effectiveDateIso) || OFFICIAL_TA_RULE_TABLES[0];
+  if (!lvl) return 625;
+  return rule.payLevelDailyRates[lvl] ?? 625;
+}
+
+/**
+ * Calculate Daily Allowance strictly from a configured rule table.
+ * If effective rule, pay level rate, or slab is unavailable, returns
+ * status: "RULE_VERIFICATION_REQUIRED" instead of fabricating an entitlement.
+ */
+export function calculateDailyAllowance(params: {
+  travelDate: string;
+  payLevel?: string | null;
+  eligibleMinutes: number;
+  within8Km?: boolean;
+  onLeave?: boolean;
+  freeBoarding?: boolean;
+  freeLodging?: boolean;
+  ruleTables?: TaRuleTable[];
+}): DailyAllowanceResult {
+  const parsedDate = parseIndiaDate(params.travelDate);
+  const travelDateIso = parsedDate?.iso ?? null;
+  const lvl = extractPayLevelNumber(params.payLevel);
+  const eligibleDuration = formatDurationHM(params.eligibleMinutes);
+  const table = resolveTaRuleForDate(travelDateIso, params.ruleTables ?? OFFICIAL_TA_RULE_TABLES);
+
+  if (!table || !lvl || typeof table.payLevelDailyRates[lvl] !== 'number') {
+    return {
+      status: 'RULE_VERIFICATION_REQUIRED',
+      message: 'RULE VERIFICATION REQUIRED',
+      ruleId: table?.ruleId ?? null,
+      ruleSource: table?.source ?? null,
+      effectiveFrom: table?.effectiveFrom ?? null,
+      slabSource: table?.slabSource ?? null,
+      travelDateIso,
+      payLevel: lvl ? `Level ${lvl}` : null,
+      baseRate: null,
+      eligibleMinutes: Math.max(0, Math.round(params.eligibleMinutes)),
+      eligibleDuration,
+      percentage: null,
+      hospitalityFactor: 1,
+      formula: 'RULE VERIFICATION REQUIRED (missing effective official rule or pay level rate)',
+      amount: null,
+    };
+  }
+
+  const baseRate = table.payLevelDailyRates[lvl];
+  if (params.within8Km) {
+    return {
+      status: 'VERIFIED',
+      message: 'Within 8 km of HQ — no TA admissible',
+      ruleId: table.ruleId,
+      ruleSource: table.source,
+      effectiveFrom: table.effectiveFrom,
+      slabSource: table.slabSource,
+      travelDateIso,
+      payLevel: `Level ${lvl}`,
+      baseRate,
+      eligibleMinutes: Math.max(0, Math.round(params.eligibleMinutes)),
+      eligibleDuration,
+      percentage: 0,
+      hospitalityFactor: 1,
+      formula: `₹${baseRate} × 0% (within 8 km of HQ) = ₹0.00`,
+      amount: 0,
+    };
+  }
+  if (params.onLeave) {
+    return {
+      status: 'VERIFIED',
+      message: 'Leave day — no TA admissible',
+      ruleId: table.ruleId,
+      ruleSource: table.source,
+      effectiveFrom: table.effectiveFrom,
+      slabSource: table.slabSource,
+      travelDateIso,
+      payLevel: `Level ${lvl}`,
+      baseRate,
+      eligibleMinutes: Math.max(0, Math.round(params.eligibleMinutes)),
+      eligibleDuration,
+      percentage: 0,
+      hospitalityFactor: 1,
+      formula: `₹${baseRate} × 0% (on leave) = ₹0.00`,
+      amount: 0,
+    };
+  }
+  if (params.eligibleMinutes <= 0) {
+    return {
+      status: 'VERIFIED',
+      message: 'Zero eligible absence duration',
+      ruleId: table.ruleId,
+      ruleSource: table.source,
+      effectiveFrom: table.effectiveFrom,
+      slabSource: table.slabSource,
+      travelDateIso,
+      payLevel: `Level ${lvl}`,
+      baseRate,
+      eligibleMinutes: 0,
+      eligibleDuration,
+      percentage: 0,
+      hospitalityFactor: 1,
+      formula: `₹${baseRate} × 0% (0 minutes) = ₹0.00`,
+      amount: 0,
+    };
+  }
+
+  const mins = Math.round(params.eligibleMinutes);
+  const matchedSlab = table.absenceSlabs.find((slab) => {
+    const okMin = slab.minMinutesExclusive === null || mins > slab.minMinutesExclusive;
+    const okMax = slab.maxMinutesInclusive === null || mins <= slab.maxMinutesInclusive;
+    return okMin && okMax;
+  });
+
+  if (!matchedSlab) {
+    return {
+      status: 'RULE_VERIFICATION_REQUIRED',
+      message: 'RULE VERIFICATION REQUIRED',
+      ruleId: table.ruleId,
+      ruleSource: table.source,
+      effectiveFrom: table.effectiveFrom,
+      slabSource: table.slabSource,
+      travelDateIso,
+      payLevel: `Level ${lvl}`,
+      baseRate,
+      eligibleMinutes: mins,
+      eligibleDuration,
+      percentage: null,
+      hospitalityFactor: 1,
+      formula: `RULE VERIFICATION REQUIRED (no slab covers ${eligibleDuration.formatted})`,
+      amount: null,
+    };
+  }
+
+  const hospitalityFactor =
+    params.freeBoarding && params.freeLodging ? 0.25 : params.freeBoarding || params.freeLodging ? 0.5 : 1;
+  const rawAmt = baseRate * (matchedSlab.percentage / 100) * hospitalityFactor;
+  const amount = round2(rawAmt);
+  const hospText = hospitalityFactor < 1 ? ` × ${hospitalityFactor * 100}% (free boarding/lodging)` : '';
+
+  return {
+    status: 'VERIFIED',
+    message: matchedSlab.label,
+    ruleId: table.ruleId,
+    ruleSource: table.source,
+    effectiveFrom: table.effectiveFrom,
+    slabSource: table.slabSource,
+    travelDateIso,
+    payLevel: `Level ${lvl}`,
+    baseRate,
+    eligibleMinutes: mins,
+    eligibleDuration,
+    percentage: matchedSlab.percentage,
+    hospitalityFactor,
+    formula: `₹${baseRate} × ${matchedSlab.percentage}%${hospText} = ₹${amount.toFixed(2)}`,
+    amount,
+  };
+}
+
+/**
+ * Parse bill month ("2026-12" or "December 2026") without mutating profile.
+ */
+function parseBillMonthYear(raw?: string): { year: number; month: number } | null {
+  if (!raw) return null;
+  const s = String(raw).trim();
+  let m = s.match(/^(\d{4})[-/](\d{1,2})$/);
+  if (m) {
+    const year = parseInt(m[1], 10);
+    const month = parseInt(m[2], 10);
+    if (year >= 1900 && year <= 2200 && month >= 1 && month <= 12) return { year, month };
+  }
+  m = s.match(/^([A-Za-z]+)\s+(\d{4})$/);
+  if (m) {
+    const month = MONTH_NAMES[m[1].toLowerCase()];
+    const year = parseInt(m[2], 10);
+    if (month && year >= 1900 && year <= 2200) return { year, month };
+  }
+  return null;
+}
+
+export function validateBillMonthAlignment(
+  monthYear: string | undefined,
+  taRows: Array<{ date?: string }>,
+  contingencyRows: Array<{ date?: string }>
+): BillMonthCheckResult {
+  const parsed = parseBillMonthYear(monthYear);
+  const mismatches: BillMonthCheckResult['mismatches'] = [];
+  const warnings: ValidationIssue[] = [];
+
+  if (!parsed) {
+    return { selectedMonthYear: monthYear || '', parsedYear: null, parsedMonth: null, mismatches, warnings };
+  }
+
+  const checkList = (rows: Array<{ date?: string }>, source: 'ta' | 'contingency') => {
+    rows.forEach((r, idx) => {
+      const pd = parseIndiaDate(r?.date);
+      if (!pd) return;
+      if (pd.year !== parsed.year || pd.month !== parsed.month) {
+        const msg = `${source.toUpperCase()} row ${idx + 1} (${pd.display}) falls outside selected bill month ${String(parsed.month).padStart(2, '0')}/${parsed.year}.`;
+        mismatches.push({
+          source,
+          rowIndex: idx,
+          dateRaw: String(r?.date || ''),
+          dateIso: pd.iso,
+          message: msg,
+        });
+        warnings.push({
+          code: 'BILL_MONTH_MISMATCH',
+          severity: 'warning',
+          message: msg,
+          field: 'date',
+          rowIndex: idx,
+          resolution: 'Confirm if this row belongs in this claim period, or adjust the selected Month & Year / row date explicitly.',
+        });
+      }
+    });
+  };
+
+  checkList(taRows, 'ta');
+  checkList(contingencyRows, 'contingency');
+
+  return {
+    selectedMonthYear: monthYear || '',
+    parsedYear: parsed.year,
+    parsedMonth: parsed.month,
+    mismatches,
+    warnings,
+  };
+}
+
+export function inferContingencyCategory(row: ValidatableContingencyRow): ContingencyCategory {
+  const explicit = String(row.category || '').trim().toLowerCase();
+  if (
+    explicit === 'local_conveyance' ||
+    explicit === 'fixed_office' ||
+    explicit === 'lodging' ||
+    explicit === 'other'
+  ) {
+    return explicit;
+  }
+  const text = String(row.particulars || '').toLowerCase();
+  if (/(print|xerox|photocopy|stationery|stationary|postage|stamp|courier|envelope|binding|toner|paper|pen\b|register|folder)/.test(text)) {
+    return 'fixed_office';
+  }
+  if (/(hotel|lodg|guest\s*house|retiring\s*room|stay|accommodation)/.test(text)) {
+    return 'lodging';
+  }
+  if (/(auto|rickshaw|taxi|cab|uber|ola|scooter|bike|vehicle|conveyance|car\b|metro|bus\b|local)/.test(text)) {
+    return 'local_conveyance';
+  }
+  return 'other';
+}
+
+export function validateContingencyItems(rawRows: ValidatableContingencyRow[]): ContingencyValidationResult {
+  const errors: ValidationIssue[] = [];
+  const warnings: ValidationIssue[] = [];
+  const seenByReceipt = new Map<string, number>();
+  const seenBySignature = new Map<string, number>();
+
+  let rawTotal = 0;
+  let uniqueVerifiedTotal = 0;
+  let duplicateTotal = 0;
+  let duplicateCount = 0;
+
+  const rows = rawRows.map((row, idx) => {
+    const rowIssues: ValidationIssue[] = [];
+    const numericAmount =
+      typeof row.amount === 'number'
+        ? row.amount
+        : parseFloat(String(row.amount ?? '0').replace(/,/g, ''));
+    const safeAmount = Number.isFinite(numericAmount) ? round2(numericAmount) : NaN;
+    const inferredCategory = inferContingencyCategory(row);
+    const pd = parseIndiaDate(row.date);
+
+    if (!Number.isFinite(safeAmount) || safeAmount < 0) {
+      rowIssues.push({
+        code: 'INVALID_CONTINGENCY_AMOUNT',
+        severity: 'error',
+        message: `Contingency row ${idx + 1}: Invalid or negative amount (${row.amount}).`,
+        field: 'amount',
+        rowIndex: idx,
+      });
+    }
+
+    if (!String(row.particulars || '').trim() || String(row.particulars || '').trim() === '-') {
+      rowIssues.push({
+        code: 'MISSING_CONTINGENCY_PARTICULARS',
+        severity: 'warning',
+        message: `Contingency row ${idx + 1}: Description/particulars is blank.`,
+        field: 'particulars',
+        rowIndex: idx,
+      });
+    }
+
+    // Distance/rate validation applies ONLY to local_conveyance when KM is supplied
+    const kmNum = row.km !== undefined && row.km !== '' && row.km !== null ? parseFloat(String(row.km)) : NaN;
+    const rateNum = row.rate !== undefined && row.rate !== '' && row.rate !== null ? parseFloat(String(row.rate)) : NaN;
+    if (inferredCategory === 'local_conveyance' && Number.isFinite(kmNum) && kmNum < 0) {
+      rowIssues.push({
+        code: 'INVALID_KM',
+        severity: 'error',
+        message: `Contingency row ${idx + 1}: KM cannot be negative.`,
+        field: 'km',
+        rowIndex: idx,
+      });
+    }
+    if (inferredCategory === 'local_conveyance' && Number.isFinite(kmNum) && Number.isFinite(rateNum) && kmNum > 0 && rateNum > 0 && Number.isFinite(safeAmount)) {
+      const expected = round2(kmNum * rateNum);
+      if (Math.abs(expected - safeAmount) > 1) {
+        rowIssues.push({
+          code: 'KM_RATE_AMOUNT_MISMATCH',
+          severity: 'warning',
+          message: `Contingency row ${idx + 1}: ${kmNum} km × ₹${rateNum}/km = ₹${expected.toFixed(2)}, but amount is ₹${safeAmount.toFixed(2)}.`,
+          field: 'amount',
+          rowIndex: idx,
+        });
+      }
+    }
+
+    // Duplicate detection — flags for review WITHOUT deleting row
+    let isSuspectedDuplicate = false;
+    let duplicateOfIndex: number | null = null;
+    const receiptNorm = String(row.receiptNo || '').trim().toUpperCase();
+    const partNorm = String(row.particulars || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const amtKey = Number.isFinite(safeAmount) ? safeAmount.toFixed(2) : 'NaN';
+
+    if (receiptNorm) {
+      const rKey = `${receiptNorm}|${amtKey}`;
+      if (seenByReceipt.has(rKey)) {
+        isSuspectedDuplicate = true;
+        duplicateOfIndex = seenByReceipt.get(rKey)!;
+      } else {
+        seenByReceipt.set(rKey, idx);
+      }
+    }
+
+    if (!isSuspectedDuplicate && pd && partNorm && Number.isFinite(safeAmount) && safeAmount > 0) {
+      const sigKey = `${pd.iso}|${partNorm}|${amtKey}`;
+      if (seenBySignature.has(sigKey)) {
+        isSuspectedDuplicate = true;
+        duplicateOfIndex = seenBySignature.get(sigKey)!;
+      } else {
+        seenBySignature.set(sigKey, idx);
+      }
+    }
+
+    if (isSuspectedDuplicate) {
+      duplicateCount += 1;
+      duplicateTotal = round2(duplicateTotal + (Number.isFinite(safeAmount) ? safeAmount : 0));
+      rowIssues.push({
+        code: 'DUPLICATE_CONTINGENCY_RECEIPT',
+        severity: 'warning',
+        message: `Contingency row ${idx + 1} (${row.particulars}, ₹${Number.isFinite(safeAmount) ? safeAmount.toFixed(2) : '?'}) appears to duplicate row ${(duplicateOfIndex ?? 0) + 1}${receiptNorm ? ` (Receipt #${receiptNorm})` : ''}. Flagged for review.`,
+        field: 'receiptNo',
+        rowIndex: idx,
+        resolution: 'Verify whether this is a separate legitimate expense or remove the duplicate copy before finalizing.',
+      });
+    } else if (Number.isFinite(safeAmount)) {
+      uniqueVerifiedTotal = round2(uniqueVerifiedTotal + safeAmount);
+    }
+
+    if (Number.isFinite(safeAmount)) {
+      rawTotal = round2(rawTotal + safeAmount);
+    }
+
+    for (const issue of rowIssues) {
+      if (issue.severity === 'error') errors.push(issue);
+      else warnings.push(issue);
+    }
+
+    return {
+      ...row,
+      parsedDateIso: pd?.iso ?? null,
+      inferredCategory,
+      numericAmount: Number.isFinite(safeAmount) ? safeAmount : 0,
+      isSuspectedDuplicate,
+      duplicateOfIndex,
+      issues: rowIssues,
+    };
+  });
+
+  return {
+    rows,
+    rawTotal,
+    uniqueVerifiedTotal,
+    duplicateTotal,
+    duplicateCount,
+    errors,
+    warnings,
+  };
+}
+
+/**
+ * Indian currency number to words (Rupees) with Lakhs/Crores.
+ */
+export function numberToWords(num: number): string {
+  if (!Number.isFinite(num)) return 'Zero Only';
+  const n = Math.round(Math.abs(num));
+  if (n === 0) return 'Zero Only';
+
+  const ones = [
+    '', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine',
+    'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen',
+    'Seventeen', 'Eighteen', 'Nineteen',
+  ];
+  const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+
+  const twoDigits = (x: number) => {
+    if (x === 0) return '';
+    if (x < 20) return ones[x];
+    const t = Math.floor(x / 10);
+    const o = x % 10;
+    return `${tens[t]}${o ? ` ${ones[o]}` : ''}`;
+  };
+
+  const threeDigits = (x: number) => {
+    if (x === 0) return '';
+    const h = Math.floor(x / 100);
+    const r = x % 100;
+    const hPart = h ? `${ones[h]} Hundred` : '';
+    const rPart = r ? twoDigits(r) : '';
+    if (hPart && rPart) return `${hPart} ${rPart}`;
+    return hPart || rPart;
+  };
+
+  let remaining = n;
+  const parts: string[] = [];
+
+  const crore = Math.floor(remaining / 10000000);
+  remaining %= 10000000;
+  if (crore) parts.push(`${twoDigits(crore)} Crore`);
+
+  const lakh = Math.floor(remaining / 100000);
+  remaining %= 100000;
+  if (lakh) parts.push(`${twoDigits(lakh)} Lakh`);
+
+  const thousand = Math.floor(remaining / 1000);
+  remaining %= 1000;
+  if (thousand) parts.push(`${twoDigits(thousand)} Thousand`);
+
+  const hundredPart = threeDigits(remaining);
+  if (hundredPart) parts.push(hundredPart);
+
+  return `${parts.join(' ').replace(/\s+/g, ' ').trim()} Only`;
+}
+
+/**
+ * Single authoritative calculation path shared by UI, API, DB persistence, Excel & PDF exports.
+ */
+export function calculateAuthoritativeBillSummary(input: {
+  profile?: { payLevel?: string; monthYear?: string };
+  taRows?: Array<{
+    date?: string;
+    departureTime?: string;
+    arrivalTime?: string;
+    absenceHours?: number;
+    taPercentage?: string;
+    amount?: number | string;
+    from?: string;
+    to?: string;
+  }>;
+  contingencyRows?: ValidatableContingencyRow[];
+  eligibleJourneyExpenses?: number;
+  taAdvance?: number;
+  previousPayments?: number;
+  otherAdjustments?: number;
+}): AuthoritativeBillSummary {
+  const taRows = Array.isArray(input.taRows) ? input.taRows : [];
+  const contRows = Array.isArray(input.contingencyRows) ? input.contingencyRows : [];
+  const errors: ValidationIssue[] = [];
+  const warnings: ValidationIssue[] = [];
+
+  const toFinite = (v: unknown) => {
+    const n = typeof v === 'number' ? v : parseFloat(String(v ?? '0').replace(/,/g, ''));
+    return Number.isFinite(n) ? n : 0;
+  };
+
+  const eligibleJourneyExpenses = round2(Math.max(0, toFinite(input.eligibleJourneyExpenses)));
+  const taAdvance = round2(Math.max(0, toFinite(input.taAdvance)));
+  const previousPayments = round2(Math.max(0, toFinite(input.previousPayments)));
+  const otherAdjustments = round2(Math.max(0, toFinite(input.otherAdjustments)));
+
+  // Determine applicable official rule from first valid TA row date (or fallback to 2026-01-01 preview metadata)
+  const firstValidTaDate = taRows.map((r) => parseIndiaDate(r?.date)).find((d) => Boolean(d)) ?? null;
+  const ruleDateIso = firstValidTaDate?.iso ?? null;
+  const lvl = extractPayLevelNumber(input.profile?.payLevel);
+  const matchedRule = ruleDateIso ? resolveTaRuleForDate(ruleDateIso) : OFFICIAL_TA_RULE_TABLES[0];
+  const ruleStatus: 'VERIFIED' | 'RULE_VERIFICATION_REQUIRED' =
+    matchedRule && lvl && typeof matchedRule.payLevelDailyRates[lvl] === 'number'
+      ? 'VERIFIED'
+      : 'RULE_VERIFICATION_REQUIRED';
+
+  const baseRate =
+    matchedRule && lvl && typeof matchedRule.payLevelDailyRates[lvl] === 'number'
+      ? matchedRule.payLevelDailyRates[lvl]
+      : null;
+
+  if (ruleDateIso && ruleStatus === 'RULE_VERIFICATION_REQUIRED') {
+    warnings.push({
+      code: 'RULE_VERIFICATION_REQUIRED',
+      severity: 'warning',
+      message: `RULE VERIFICATION REQUIRED: No verified Railway Board TA rule found for date ${firstValidTaDate?.display} and Pay Level "${input.profile?.payLevel || 'unset'}".`,
+    });
+  }
+
+  let taTotal = 0;
+  const rowBreakdowns: AuthoritativeBillSummary['rowBreakdowns'] = [];
+
+  taRows.forEach((r, idx) => {
+    const rawAmt = typeof r.amount === 'number' ? r.amount : parseFloat(String(r.amount ?? '0').replace(/,/g, ''));
+    const safeAmt = Number.isFinite(rawAmt) ? round2(rawAmt) : NaN;
+    if (!Number.isFinite(safeAmt) || safeAmt < 0) {
+      errors.push({
+        code: 'INVALID_TA_AMOUNT',
+        severity: 'error',
+        message: `TA row ${idx + 1}: Invalid or negative amount (${r.amount}).`,
+        field: 'amount',
+        rowIndex: idx,
+      });
+    } else {
+      taTotal = round2(taTotal + safeAmt);
+    }
+
+    if (String(r.arrivalTime || '').trim() === '23:59') {
+      warnings.push({
+        code: 'SYNTHETIC_2359_TIMESTAMP',
+        severity: 'warning',
+        message: `TA row ${idx + 1}: Arrival time is 23:59 — confirm this is the actual time, not an internal day-boundary marker.`,
+        field: 'arrivalTime',
+        rowIndex: idx,
+      });
+    }
+
+    const pd = parseIndiaDate(r.date);
+    const hrs = toFinite(r.absenceHours);
+    const pct = String(r.taPercentage || '').trim();
+    const rowRule = pd ? resolveTaRuleForDate(pd.iso) : matchedRule;
+    const rowRate = rowRule && lvl ? rowRule.payLevelDailyRates[lvl] ?? null : null;
+
+    rowBreakdowns.push({
+      rowIndex: idx,
+      date: String(r.date || ''),
+      parsedDateIso: pd?.iso ?? null,
+      departureTime: String(r.departureTime || '-'),
+      arrivalTime: String(r.arrivalTime || '-'),
+      amount: Number.isFinite(safeAmt) ? safeAmt : 0,
+      taPercentage: pct || '0%',
+      absenceHours: hrs,
+      ruleStatus: rowRule && rowRate !== null ? 'VERIFIED' : 'RULE_VERIFICATION_REQUIRED',
+      formula:
+        rowRate !== null
+          ? `Base ₹${rowRate} × ${pct || '0%'} (${rowRule!.ruleId}) → ₹${(Number.isFinite(safeAmt) ? safeAmt : 0).toFixed(2)}`
+          : 'RULE VERIFICATION REQUIRED',
+    });
+  });
+
+  // Contingency validation + duplicate detection
+  const contCheck = validateContingencyItems(contRows);
+  errors.push(...contCheck.errors);
+  warnings.push(...contCheck.warnings);
+
+  // Bill month alignment check (never modifies profile.monthYear)
+  const monthCheck = validateBillMonthAlignment(input.profile?.monthYear, taRows, contRows);
+  warnings.push(...monthCheck.warnings);
+
+  const contingencyTotal = contCheck.rawTotal;
+  const contingencyUniqueTotal = contCheck.uniqueVerifiedTotal;
+  const grossEligibleTotal = round2(eligibleJourneyExpenses + taTotal + contingencyTotal);
+  const totalDeductions = round2(taAdvance + previousPayments + otherAdjustments);
+  const netPayable = round2(Math.max(0, grossEligibleTotal - totalDeductions));
+  const recoveryAmount = round2(Math.max(0, totalDeductions - grossEligibleTotal));
+
+  const duplicateReceipts = contCheck.rows
+    .map((r, idx) =>
+      r.isSuspectedDuplicate
+        ? {
+            rowIndex: idx,
+            duplicateOfIndex: r.duplicateOfIndex ?? 0,
+            date: String(r.date || ''),
+            particulars: String(r.particulars || ''),
+            receiptNo: r.receiptNo,
+            amount: r.numericAmount,
+          }
+        : null
+    )
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+
+  return {
+    taTotal,
+    taAmountInWords: numberToWords(taTotal),
+    contingencyTotal,
+    contingencyUniqueTotal,
+    contingencyAmountInWords: numberToWords(contingencyTotal),
+    eligibleJourneyExpenses,
+    grossEligibleTotal,
+    grossTotalInWords: numberToWords(grossEligibleTotal),
+    taAdvance,
+    previousPayments,
+    otherAdjustments,
+    totalDeductions,
+    netPayable,
+    netPayableInWords: numberToWords(netPayable),
+    recoveryAmount,
+    recoveryAmountInWords: numberToWords(recoveryAmount),
+    ruleMetadata: {
+      status: ruleStatus,
+      ruleId: matchedRule?.ruleId ?? null,
+      ruleSource: matchedRule?.source ?? null,
+      effectiveFrom: matchedRule?.effectiveFrom ?? null,
+      payLevel: lvl ? `Level ${lvl}` : null,
+      baseRate,
+    },
+    validation: {
+      valid: errors.length === 0,
+      hasErrors: errors.length > 0,
+      hasWarnings: warnings.length > 0,
+      requiresConfirmation: warnings.length > 0,
+      errors,
+      warnings,
+      periodMismatches: monthCheck.mismatches,
+      duplicateReceipts,
+    },
+    rowBreakdowns,
+  };
+}

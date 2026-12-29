@@ -5,6 +5,16 @@ export interface ITABillHistory extends Document {
   totalAmount: number;
   taAmount: number;
   contingencyAmount: number;
+  taAdvance?: number;
+  previousPayments?: number;
+  netPayable?: number;
+  recoveryAmount?: number;
+  validationSummary?: {
+    hasErrors: boolean;
+    hasWarnings: boolean;
+    ruleId?: string | null;
+    warningCount?: number;
+  };
   journeyCount: number;
   contingencyCount: number;
   employeeName: string;
@@ -31,6 +41,16 @@ const taBillHistorySchema = new Schema<ITABillHistory>(
     totalAmount: { type: Number, default: 0 },
     taAmount: { type: Number, default: 0 },
     contingencyAmount: { type: Number, default: 0 },
+    taAdvance: { type: Number, default: 0 },
+    previousPayments: { type: Number, default: 0 },
+    netPayable: { type: Number, default: 0 },
+    recoveryAmount: { type: Number, default: 0 },
+    validationSummary: {
+      hasErrors: { type: Boolean, default: false },
+      hasWarnings: { type: Boolean, default: false },
+      ruleId: { type: String, default: null },
+      warningCount: { type: Number, default: 0 },
+    },
     journeyCount: { type: Number, default: 0 },
     contingencyCount: { type: Number, default: 0 },
     employeeName: { type: String, default: '' },

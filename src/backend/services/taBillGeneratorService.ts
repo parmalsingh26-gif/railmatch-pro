@@ -3,6 +3,26 @@ import PDFDocument from 'pdfkit';
 import JSZip from 'jszip';
 import { GoogleGenAI, Type } from '@google/genai';
 import { ENV } from '../config/env';
+import {
+  numberToWords,
+  calculateAuthoritativeBillSummary,
+  evaluateJourneyTimeline,
+  validateBillMonthAlignment,
+  validateContingencyItems,
+  OFFICIAL_TA_RULE_TABLES,
+  getDailyTaBaseRate as engineGetDailyTaBaseRate,
+  type AuthoritativeBillSummary,
+} from './taCalculationEngine';
+
+export {
+  numberToWords,
+  calculateAuthoritativeBillSummary,
+  evaluateJourneyTimeline,
+  validateBillMonthAlignment,
+  validateContingencyItems,
+  OFFICIAL_TA_RULE_TABLES,
+  type AuthoritativeBillSummary,
+};
 
 const TA_MODELS = ['gemini-3.5-flash-lite', 'gemini-3-flash-preview'] as const;
 
@@ -41,17 +61,25 @@ export interface TABillRow {
 export interface ContingencyRow {
   date?: string;
   particulars?: string;
+  category?: 'local_conveyance' | 'fixed_office' | 'lodging' | 'other' | string;
   km?: string | number;
   rate?: string | number;
   amount?: number;
+  receiptNo?: string;
+  attachmentName?: string;
+  approvalStatus?: string;
+  budgetHead?: string;
 }
 
 export interface ExcelBuildParams {
   profile: ProfilePayload;
   taRows: TABillRow[];
   contingencyRows: ContingencyRow[];
-  totalTaAmount: number;
-  totalContingencyAmount: number;
+  totalTaAmount?: number;
+  totalContingencyAmount?: number;
+  eligibleJourneyExpenses?: number;
+  taAdvance?: number;
+  previousPayments?: number;
   billFormat?: BillFormat;
 }
 
@@ -59,85 +87,8 @@ export function normalizeBillFormat(v: unknown): BillFormat {
   return v === 'WR' ? 'WR' : 'GA31';
 }
 
-export function getDailyTaBaseRate(payLevel?: string): number {
-  const m = String(payLevel || '').match(/\d+/);
-  const lvl = m ? parseInt(m[0], 10) : 0;
-  if (lvl >= 14) return 1500;
-  if (lvl >= 12) return 1250;
-  if (lvl >= 9) return 1125;
-  if (lvl >= 6) return 1000;
-  return 625;
-}
-
-/**
- * Indian currency number to words (Rupees) with Lakhs/Crores.
- */
-export function numberToWords(num: number): string {
-  if (!Number.isFinite(num)) return 'Zero Only';
-  const n = Math.round(Math.abs(num));
-  if (n === 0) return 'Zero Only';
-
-  const ones = [
-    '',
-    'One',
-    'Two',
-    'Three',
-    'Four',
-    'Five',
-    'Six',
-    'Seven',
-    'Eight',
-    'Nine',
-    'Ten',
-    'Eleven',
-    'Twelve',
-    'Thirteen',
-    'Fourteen',
-    'Fifteen',
-    'Sixteen',
-    'Seventeen',
-    'Eighteen',
-    'Nineteen',
-  ];
-  const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
-
-  const twoDigits = (x: number) => {
-    if (x === 0) return '';
-    if (x < 20) return ones[x];
-    const t = Math.floor(x / 10);
-    const o = x % 10;
-    return `${tens[t]}${o ? ` ${ones[o]}` : ''}`;
-  };
-
-  const threeDigits = (x: number) => {
-    if (x === 0) return '';
-    const h = Math.floor(x / 100);
-    const r = x % 100;
-    const hPart = h ? `${ones[h]} Hundred` : '';
-    const rPart = r ? twoDigits(r) : '';
-    if (hPart && rPart) return `${hPart} ${rPart}`;
-    return hPart || rPart;
-  };
-
-  let remaining = n;
-  const parts: string[] = [];
-
-  const crore = Math.floor(remaining / 10000000);
-  remaining %= 10000000;
-  if (crore) parts.push(`${twoDigits(crore)} Crore`);
-
-  const lakh = Math.floor(remaining / 100000);
-  remaining %= 100000;
-  if (lakh) parts.push(`${twoDigits(lakh)} Lakh`);
-
-  const thousand = Math.floor(remaining / 1000);
-  remaining %= 1000;
-  if (thousand) parts.push(`${twoDigits(thousand)} Thousand`);
-
-  const hundredPart = threeDigits(remaining);
-  if (hundredPart) parts.push(hundredPart);
-
-  return `${parts.join(' ').replace(/\s+/g, ' ').trim()} Only`;
+export function getDailyTaBaseRate(payLevel?: string, effectiveDateIso?: string): number {
+  return engineGetDailyTaBaseRate(payLevel, effectiveDateIso);
 }
 
 /**
@@ -238,8 +189,13 @@ export function normalizeContingencyRows(raw: any[]): ContingencyRow[] {
     return {
       date: r?.date ?? '-',
       particulars,
+      category: r?.category ?? undefined,
       km: r?.kms ?? r?.km ?? undefined,
       rate: r?.rate ?? undefined,
+      receiptNo: r?.receiptNo ?? undefined,
+      attachmentName: r?.attachmentName ?? undefined,
+      approvalStatus: r?.approvalStatus ?? undefined,
+      budgetHead: r?.budgetHead ?? undefined,
       amount:
         typeof r?.amount === 'number'
           ? r.amount
@@ -335,7 +291,16 @@ function widthForObjectOfJourneyColumn(header: string, rows: TABillRow[]): numbe
 }
 
 export function buildGA31ExcelBuffer(params: ExcelBuildParams): Promise<ExcelJS.Buffer> {
-  const { profile, taRows, contingencyRows, totalTaAmount } = params;
+  const { profile, taRows, contingencyRows } = params;
+  const summary = calculateAuthoritativeBillSummary({
+    profile,
+    taRows,
+    contingencyRows,
+    eligibleJourneyExpenses: params.eligibleJourneyExpenses,
+    taAdvance: params.taAdvance,
+    previousPayments: params.previousPayments,
+  });
+  const totalTaAmount = summary.taTotal;
   const {
     employeeName,
     basicPay,
@@ -543,7 +508,7 @@ export function buildGA31ExcelBuffer(params: ExcelBuildParams): Promise<ExcelJS.
   totalRow.getCell(8).font = { bold: true };
   totalRow.getCell(8).alignment = { vertical: 'middle', horizontal: 'right' };
   totalRow.getCell(9).value =
-    taRows.length === 0 ? 0 : { formula: `SUM(I${dataStartRow}:I${totalRowIndex - 1})` };
+    taRows.length === 0 ? 0 : { formula: `SUM(I${dataStartRow}:I${totalRowIndex - 1})`, result: totalTaAmount };
   totalRow.getCell(9).font = { bold: true };
   totalRow.getCell(9).numFmt = '#,##0.00';
   for (let c = 1; c <= 10; c++) applyThinBorder(totalRow.getCell(c));
@@ -553,20 +518,35 @@ export function buildGA31ExcelBuffer(params: ExcelBuildParams): Promise<ExcelJS.
 
   const wordsRowIndex = totalRowIndex + 1;
   ta.mergeCells(`A${wordsRowIndex}:J${wordsRowIndex}`);
-  ta.getCell(`A${wordsRowIndex}`).value = `Total Amount in Words: ${numberToWords(totalTaAmount)}`;
+  ta.getCell(`A${wordsRowIndex}`).value = `Total Amount in Words: ${summary.taAmountInWords}`;
   ta.getCell(`A${wordsRowIndex}`).font = { bold: true, italic: true, size: 11 };
   ta.getCell(`A${wordsRowIndex}`).alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
   ta.getRow(wordsRowIndex).height = 18;
+
+  let extraOffset = 0;
+  if (summary.totalDeductions > 0 || summary.eligibleJourneyExpenses > 0) {
+    const netRow = wordsRowIndex + 1;
+    ta.mergeCells(`A${netRow}:J${netRow}`);
+    const netLabel =
+      summary.recoveryAmount > 0
+        ? `Gross (TA + Cont${summary.eligibleJourneyExpenses > 0 ? ' + Journey' : ''}): Rs. ${summary.grossEligibleTotal.toFixed(2)}  |  Less Advance/Paid: Rs. ${summary.totalDeductions.toFixed(2)}  |  Excess / Recovery Due: Rs. ${summary.recoveryAmount.toFixed(2)} (${summary.recoveryAmountInWords})`
+        : `Gross (TA + Cont${summary.eligibleJourneyExpenses > 0 ? ' + Journey' : ''}): Rs. ${summary.grossEligibleTotal.toFixed(2)}  |  Less Advance/Paid: Rs. ${summary.totalDeductions.toFixed(2)}  |  Net Payable: Rs. ${summary.netPayable.toFixed(2)} (${summary.netPayableInWords})`;
+    ta.getCell(`A${netRow}`).value = netLabel;
+    ta.getCell(`A${netRow}`).font = { bold: true, size: 10 };
+    ta.getCell(`A${netRow}`).alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
+    ta.getRow(netRow).height = 20;
+    extraOffset = 1;
+  }
 
   const applyRowBorderAthroughI = (rowNum: number) => {
     for (let c = 1; c <= 9; c++) applyThinBorder(ta.getRow(rowNum).getCell(c));
   };
 
-  const spacerBelowWordsRow = wordsRowIndex + 1;
+  const spacerBelowWordsRow = wordsRowIndex + 1 + extraOffset;
   ta.mergeCells(`A${spacerBelowWordsRow}:J${spacerBelowWordsRow}`);
   ta.getRow(spacerBelowWordsRow).height = 10;
 
-  let r = wordsRowIndex + 2;
+  let r = wordsRowIndex + 2 + extraOffset;
   ta.mergeCells(`A${r}:J${r}`);
   ta.getCell(`A${r}`).value =
     'मैं प्रमाणित करता हूँ कि उपर्युक्त कर्मचारी बिल में दिए गए समय के लिए रेलवे के काम से सदर मुकाम स्टेशन से बाहर गया था। उसने रेल/स्टीमर/सड़क/हवाई जहाज में जो यात्रा की है उसके लिए उसे सरकारी स्थानीय निधि से मुक्त टिकट दिया गया/नहीं दिया गया, मुफ्त सवारी दी गयी/नहीं दी गयी।';
@@ -722,13 +702,20 @@ export function buildGA31ExcelBuffer(params: ExcelBuildParams): Promise<ExcelJS.
   cTotalRow.getCell(4).font = { bold: true };
   cTotalRow.getCell(4).alignment = { vertical: 'middle', horizontal: 'right' };
   cTotalRow.getCell(5).value =
-    contingencyRows.length === 0 ? 0 : { formula: `SUM(E${cStart}:E${cr - 1})` };
+    contingencyRows.length === 0 ? 0 : { formula: `SUM(E${cStart}:E${cr - 1})`, result: summary.contingencyTotal };
   cTotalRow.getCell(5).font = { bold: true };
   cTotalRow.getCell(5).numFmt = '#,##0.00';
   for (let c = 1; c <= 5; c++) applyThinBorder(cTotalRow.getCell(c));
   applyDoubleBottomBorder(cTotalRow.getCell(5));
   cTotalRow.height = 18;
   cTotalRow.commit();
+
+  const cWordsRow = cr + 1;
+  cont.mergeCells(`A${cWordsRow}:E${cWordsRow}`);
+  cont.getCell(`A${cWordsRow}`).value = `Total Amount in Words: ${summary.contingencyAmountInWords}`;
+  cont.getCell(`A${cWordsRow}`).font = { bold: true, italic: true, size: 10 };
+  cont.getCell(`A${cWordsRow}`).alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
+  cont.getRow(cWordsRow).height = 18;
 
   let cFooter = cr + 3;
   cont.mergeCells(`A${cFooter}:E${cFooter}`);
@@ -767,7 +754,17 @@ export function buildGA31ExcelBuffer(params: ExcelBuildParams): Promise<ExcelJS.
 }
 
 export function buildWesternRailwayExcelBuffer(params: ExcelBuildParams): Promise<ExcelJS.Buffer> {
-  const { profile, taRows, contingencyRows, totalTaAmount, totalContingencyAmount } = params;
+  const { profile, taRows, contingencyRows } = params;
+  const summary = calculateAuthoritativeBillSummary({
+    profile,
+    taRows,
+    contingencyRows,
+    eligibleJourneyExpenses: params.eligibleJourneyExpenses,
+    taAdvance: params.taAdvance,
+    previousPayments: params.previousPayments,
+  });
+  const totalTaAmount = summary.taTotal;
+  const totalContingencyAmount = summary.contingencyTotal;
   const {
     employeeName = '',
     basicPay = '',
@@ -973,10 +970,21 @@ export function buildWesternRailwayExcelBuffer(params: ExcelBuildParams): Promis
   absR++;
 
   ws.mergeCells(`A${absR}:J${absR}`);
-  ws.getCell(`A${absR}`).value = `TOTAL AMOUNT (TA + CONT.) RUPEES (TA Rs. ${taStr} + Cont. Rs. ${contStr}) = Rs. ${grandStr}`;
+  ws.getCell(`A${absR}`).value = `TOTAL AMOUNT (TA + CONT.) RUPEES (TA Rs. ${taStr} + Cont. Rs. ${contStr}) = Rs. ${grandStr} (${summary.grossTotalInWords})`;
   setFont(ws.getCell(`A${absR}`), true);
   ws.getRow(absR).height = 24;
-  absR += 2;
+  absR++;
+  if (summary.totalDeductions > 0 || summary.eligibleJourneyExpenses > 0) {
+    ws.mergeCells(`A${absR}:J${absR}`);
+    ws.getCell(`A${absR}`).value =
+      summary.recoveryAmount > 0
+        ? `LESS ADVANCE/PAID: Rs. ${summary.totalDeductions.toFixed(2)}  |  EXCESS / RECOVERY DUE: Rs. ${summary.recoveryAmount.toFixed(2)} (${summary.recoveryAmountInWords})`
+        : `LESS ADVANCE/PAID: Rs. ${summary.totalDeductions.toFixed(2)}  |  NET PAYABLE: Rs. ${summary.netPayable.toFixed(2)} (${summary.netPayableInWords})`;
+    setFont(ws.getCell(`A${absR}`), true);
+    ws.getRow(absR).height = 22;
+    absR++;
+  }
+  absR++;
 
   const decl = [
     '1. The TA claimed by me has not been claimed before and will not be claimed hereafter.',
@@ -1105,12 +1113,19 @@ export function buildWesternRailwayExcelBuffer(params: ExcelBuildParams): Promis
   setFont(cTotalRow.getCell(4), true);
   cTotalRow.getCell(4).alignment = { vertical: 'middle', horizontal: 'right' };
   cTotalRow.getCell(5).value =
-    contingencyRows.length === 0 ? 0 : { formula: `SUM(E${cStart}:E${cr - 1})` };
+    contingencyRows.length === 0 ? 0 : { formula: `SUM(E${cStart}:E${cr - 1})`, result: totalContingencyAmount };
   setFont(cTotalRow.getCell(5), true);
   cTotalRow.getCell(5).numFmt = '#,##0.00';
   for (let c = 1; c <= 5; c++) applyThinBorder(cTotalRow.getCell(c));
   cTotalRow.height = 18;
   cTotalRow.commit();
+
+  const wrCWordsRow = cr + 1;
+  cont.mergeCells(`A${wrCWordsRow}:E${wrCWordsRow}`);
+  cont.getCell(`A${wrCWordsRow}`).value = `Total Amount in Words: ${summary.contingencyAmountInWords}`;
+  cont.getCell(`A${wrCWordsRow}`).font = { name: 'Calibri', size: 10, bold: true, italic: true };
+  cont.getCell(`A${wrCWordsRow}`).alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
+  cont.getRow(wrCWordsRow).height = 18;
 
   let cFooter = cr + 3;
   const wrSigLines = [
@@ -1149,7 +1164,17 @@ export async function buildExcelBuffer(params: ExcelBuildParams): Promise<Buffer
 }
 
 export async function buildPdfWesternRailwayBuffer(params: ExcelBuildParams): Promise<Buffer> {
-  const { profile, taRows, contingencyRows, totalTaAmount, totalContingencyAmount } = params;
+  const { profile, taRows, contingencyRows } = params;
+  const summary = calculateAuthoritativeBillSummary({
+    profile,
+    taRows,
+    contingencyRows,
+    eligibleJourneyExpenses: params.eligibleJourneyExpenses,
+    taAdvance: params.taAdvance,
+    previousPayments: params.previousPayments,
+  });
+  const totalTaAmount = summary.taTotal;
+  const totalContingencyAmount = summary.contingencyTotal;
   const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 28 });
   const chunks: Buffer[] = [];
   doc.on('data', (c) => chunks.push(c));
@@ -1209,15 +1234,25 @@ export async function buildPdfWesternRailwayBuffer(params: ExcelBuildParams): Pr
   const summ = tallyTaPercentSummary(taRows);
   y += 6;
   doc.fontSize(8).font('Helvetica-Bold').text(
-    `TA Summary — 100%: ${summ.n100}   70%: ${summ.n70}   30%: ${summ.n30}   |   TA Total: Rs. ${Number(totalTaAmount).toFixed(2)}   |   Contingency: Rs. ${Number(totalContingencyAmount).toFixed(2)}   |   Grand Total: Rs. ${(totalTaAmount + totalContingencyAmount).toFixed(2)}`,
+    `TA Summary — 100%: ${summ.n100}   70%: ${summ.n70}   30%: ${summ.n30}   |   TA Total: Rs. ${Number(totalTaAmount).toFixed(2)}   |   Contingency: Rs. ${Number(totalContingencyAmount).toFixed(2)}   |   Gross Total: Rs. ${summary.grossEligibleTotal.toFixed(2)}`,
     startX,
     y
   );
-  y += 14;
-  doc.text(`In Words (TA): ${numberToWords(totalTaAmount)}`, startX, y);
+  y += 12;
+  doc.text(`In Words (TA): ${summary.taAmountInWords}`, startX, y);
+  if (summary.totalDeductions > 0 || summary.eligibleJourneyExpenses > 0) {
+    y += 12;
+    doc.text(
+      summary.recoveryAmount > 0
+        ? `Less Advance/Paid: Rs. ${summary.totalDeductions.toFixed(2)}   |   Excess / Recovery Due: Rs. ${summary.recoveryAmount.toFixed(2)} (${summary.recoveryAmountInWords})`
+        : `Less Advance/Paid: Rs. ${summary.totalDeductions.toFixed(2)}   |   Net Payable: Rs. ${summary.netPayable.toFixed(2)} (${summary.netPayableInWords})`,
+      startX,
+      y
+    );
+  }
 
   if (contingencyRows.length > 0) {
-    y += 22;
+    y += 20;
     doc.font('Helvetica-Bold').fontSize(9).text('CONTINGENCY (CONVEYANCE) EXPENSES', startX, y);
     y += 14;
     const cW = [80, 420, 60, 60, 68];
@@ -1246,6 +1281,9 @@ export async function buildPdfWesternRailwayBuffer(params: ExcelBuildParams): Pr
       ]);
       y += 16;
     }
+    drawCont(y, ['', '', '', 'TOTAL', String(summary.contingencyTotal.toFixed(2))], true);
+    y += 18;
+    doc.font('Helvetica-Bold').fontSize(8).text(`In Words (Contingency): ${summary.contingencyAmountInWords}`, startX, y);
   }
 
   doc.end();
@@ -1258,7 +1296,17 @@ export async function buildPdfBuffer(params: ExcelBuildParams): Promise<Buffer> 
     return buildPdfWesternRailwayBuffer(params);
   }
 
-  const { profile, taRows, contingencyRows, totalTaAmount, totalContingencyAmount } = params;
+  const { profile, taRows, contingencyRows } = params;
+  const summary = calculateAuthoritativeBillSummary({
+    profile,
+    taRows,
+    contingencyRows,
+    eligibleJourneyExpenses: params.eligibleJourneyExpenses,
+    taAdvance: params.taAdvance,
+    previousPayments: params.previousPayments,
+  });
+  const totalTaAmount = summary.taTotal;
+  const totalContingencyAmount = summary.contingencyTotal;
   const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 30 });
   const chunks: Buffer[] = [];
   doc.on('data', (c) => chunks.push(c));
@@ -1347,18 +1395,30 @@ export async function buildPdfBuffer(params: ExcelBuildParams): Promise<Buffer> 
       y += 17;
     }
     drawCont(y, ['', '', '', 'TOTAL', String(Number(totalContingencyAmount).toFixed(2))], true);
-    y += 22;
+    y += 19;
+    doc.font('Helvetica-Bold').fontSize(8.5).text(`Total Contingency in Words: ${summary.contingencyAmountInWords}`, startX, y);
+    y += 16;
   } else {
     y += 20;
     doc.font('Helvetica').fontSize(9).text(`Contingency Total: Rs. ${Number(totalContingencyAmount).toFixed(2)}`, startX, y);
-    y += 22;
+    y += 20;
   }
 
   doc.font('Helvetica-Bold').fontSize(10).text(
-    `GRAND TOTAL (TA + Contingency): Rs. ${(totalTaAmount + totalContingencyAmount).toFixed(2)}`,
+    `GROSS TOTAL (TA + Contingency${summary.eligibleJourneyExpenses > 0 ? ' + Journey' : ''}): Rs. ${summary.grossEligibleTotal.toFixed(2)} (${summary.grossTotalInWords})`,
     startX,
     y
   );
+  if (summary.totalDeductions > 0 || summary.eligibleJourneyExpenses > 0) {
+    y += 15;
+    doc.font('Helvetica-Bold').fontSize(9.5).text(
+      summary.recoveryAmount > 0
+        ? `Less Advance / Previous Payments: Rs. ${summary.totalDeductions.toFixed(2)}   |   Excess / Recovery Due: Rs. ${summary.recoveryAmount.toFixed(2)} (${summary.recoveryAmountInWords})`
+        : `Less Advance / Previous Payments: Rs. ${summary.totalDeductions.toFixed(2)}   |   NET PAYABLE: Rs. ${summary.netPayable.toFixed(2)} (${summary.netPayableInWords})`,
+      startX,
+      y
+    );
+  }
 
   doc.end();
   await new Promise<void>((resolve) => doc.on('end', resolve));
@@ -1396,16 +1456,18 @@ USER PROFILE:
 - Level 12–13 → 1250
 - Level 14+ → 1500
 
-2. CALENDAR DAY & ABSENCE FROM HQ RULES:
-- Absence < 6 hrs in a calendar day = 30% of Base Rate
-- Absence 6 to 12 hrs = 70% of Base Rate
-- Absence > 12 hrs = 100% of Base Rate
-- FIRST DAY: Absence from departure from HQ until 24:00.
+2. CALENDAR DAY & ABSENCE FROM HQ RULES (IREC Vol-II Rule 1617 / RBE 103/2017):
+- Calculate actual elapsed time in exact minutes in Asia/Kolkata (IST) for each calendar day (00:00 to 24:00).
+- Absence < 6 hrs (< 360 min) in a calendar day = 30% of Base Rate
+- Absence 6 to 12 hrs (360 to 720 min) = 70% of Base Rate
+- Absence > 12 hrs (> 720 min) = 100% of Base Rate
+- FIRST DAY: Absence from actual HQ departure time until 24:00 (NEVER fabricate 23:59 as actual arrival/departure!).
 - MIDDLE FULL DAYS: Absence = 24 hours (100% TA).
-- LAST DAY: Absence from 00:00 until return to HQ.
-- MIDNIGHT CROSSING SPLIT: MUST use exact "-" (never "00:00" or "24:00") for the split arrival/departure times and intermediate station! Both departure and arrival days of an ongoing overnight tour get 100% TA (never 30% just because train left at 23:45).
-- TRAVEL DAY multi-legs: intermediate legs have taPercentage "0%" and amount 0; ONLY the final leg of that date carries the daily TA.
-- PURE HALT DAY (zero train movement for full 24 hrs): consolidate continuous halt dates, departureTime "-", arrivalTime "-", trainNo "-", to "-", from "Night Stay @ [Station]", taPercentage "200%" / "300%" etc.
+- LAST DAY: Absence from 00:00 until actual return time to HQ.
+- NEVER assume crossing midnight automatically grants 100% TA on both days! For example, departing at 22:40 on Day 1 gives 1 hr 20 min on Day 1 (30%), NOT 100%.
+- Keep actual departure and arrival times EXACT for every stage; use exact "-" ONLY for internal midnight-split markers or pure halt rows.
+- Multi-city / connecting stages: preserve every stage separately; intermediate legs carry taPercentage "0%" and amount 0 so the same calendar day is never double-counted.
+- PURE HALT DAY (zero train movement for full 24 hrs): departureTime "-", arrivalTime "-", trainNo "-", to "-", from "Night Stay @ [Station]", consolidate continuous halt days clearly (e.g. "200%" / "300%").
 - 8 KM RULE: within 8 km of HQ → 0%.
 - FREE BOARDING & LODGING: both free → 25% of admissible TA; only one free → 50%.
 - LEAVE (CL/RH/Sick): 0%.
@@ -1424,7 +1486,8 @@ export async function extractTaAndContingencyWithAI(params: {
 }): Promise<{
   profile: ProfilePayload;
   travelData: { ta_bill: TABillRow[]; contingency_bill: ContingencyRow[] };
-  totals: { taAmount: number; contingencyAmount: number; totalAmount: number; amountInWords: string };
+  totals: { taAmount: number; contingencyAmount: number; totalAmount: number; amountInWords: string; contingencyAmountInWords: string };
+  summary: AuthoritativeBillSummary;
 }> {
   if (!ENV.GEMINI_API_KEY) {
     throw new Error('AI extraction key is not configured on the server. Use Build Manually to enter rows directly.');
@@ -1535,18 +1598,23 @@ export async function extractTaAndContingencyWithAI(params: {
     rawCont.map((r: any) => ({ ...r, amount: toNumber(r?.amount) }))
   );
 
-  const taAmount = taBill.reduce((s, d) => s + (Number(d.amount) || 0), 0);
-  const contingencyAmount = contingencyBill.reduce((s, d) => s + (Number(d.amount) || 0), 0);
+  const summary = calculateAuthoritativeBillSummary({
+    profile: params.profile,
+    taRows: taBill,
+    contingencyRows: contingencyBill,
+  });
 
   return {
     profile: params.profile,
     travelData: { ta_bill: taBill, contingency_bill: contingencyBill },
     totals: {
-      taAmount,
-      contingencyAmount,
-      totalAmount: taAmount + contingencyAmount,
-      amountInWords: numberToWords(taAmount),
+      taAmount: summary.taTotal,
+      contingencyAmount: summary.contingencyTotal,
+      totalAmount: summary.grossEligibleTotal,
+      amountInWords: summary.taAmountInWords,
+      contingencyAmountInWords: summary.contingencyAmountInWords,
     },
+    summary,
   };
 }
 

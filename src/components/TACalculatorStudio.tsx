@@ -65,6 +65,8 @@ interface TARow {
 interface ContRow {
   date: string;
   particulars: string;
+  category?: 'local_conveyance' | 'fixed_office' | 'lodging' | 'other';
+  receiptNo?: string;
   km?: string | number;
   rate?: string | number;
   amount: number;
@@ -186,6 +188,10 @@ export default function TACalculatorStudio({
   const [downloading, setDownloading] = useState<string | null>(null);
   const [taRows, setTaRows] = useState<TARow[]>([]);
   const [contRows, setContRows] = useState<ContRow[]>([]);
+  const [taAdvance, setTaAdvance] = useState<number>(0);
+  const [previousPayments, setPreviousPayments] = useState<number>(0);
+  const [serverSummary, setServerSummary] = useState<any>(null);
+  const [warningsConfirmed, setWarningsConfirmed] = useState(false);
   const [hasPreview, setHasPreview] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -260,9 +266,42 @@ export default function TACalculatorStudio({
   }, [studioTab, user]);
 
   const baseRate = useMemo(() => getRateForLevel(profile.payLevel), [profile.payLevel]);
-  const taTotal = useMemo(() => taRows.reduce((s, r) => s + (Number(r.amount) || 0), 0), [taRows]);
-  const contTotal = useMemo(() => contRows.reduce((s, r) => s + (Number(r.amount) || 0), 0), [contRows]);
-  const grandTotal = taTotal + contTotal;
+  const localTaTotal = useMemo(() => taRows.reduce((s, r) => s + (Number(r.amount) || 0), 0), [taRows]);
+  const localContTotal = useMemo(() => contRows.reduce((s, r) => s + (Number(r.amount) || 0), 0), [contRows]);
+
+  // Debounced sync with single authoritative backend calculation & validation engine
+  useEffect(() => {
+    if (!hasPreview && taRows.length === 0 && contRows.length === 0) return;
+    const timer = setTimeout(() => {
+      apiFetch('/api/ta/validate', {
+        method: 'POST',
+        body: JSON.stringify({
+          profile,
+          taRows,
+          contingencyRows: contRows,
+          taAdvance,
+          previousPayments,
+        }),
+      }).then(({ ok, data }) => {
+        if (ok && data) {
+          setServerSummary(data);
+        }
+      });
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [hasPreview, profile.payLevel, profile.monthYear, taRows, contRows, taAdvance, previousPayments]);
+
+  const taTotal = serverSummary ? Number(serverSummary.taTotal) : localTaTotal;
+  const contTotal = serverSummary ? Number(serverSummary.contingencyTotal) : localContTotal;
+  const grossTotal = serverSummary ? Number(serverSummary.grossEligibleTotal) : taTotal + contTotal;
+  const totalDeductions = serverSummary ? Number(serverSummary.totalDeductions) : Math.max(0, taAdvance) + Math.max(0, previousPayments);
+  const netPayable = serverSummary ? Number(serverSummary.netPayable) : Math.max(0, grossTotal - totalDeductions);
+  const recoveryAmount = serverSummary ? Number(serverSummary.recoveryAmount) : Math.max(0, totalDeductions - grossTotal);
+  const taWords = serverSummary?.taAmountInWords || inrWordsSimple(taTotal);
+  const contWords = serverSummary?.contingencyAmountInWords || inrWordsSimple(contTotal);
+  const netWords = serverSummary?.netPayableInWords || inrWordsSimple(netPayable);
+  const validationErrors: any[] = serverSummary?.validation?.errors || [];
+  const validationWarnings: any[] = serverSummary?.validation?.warnings || [];
 
   const setField = (k: keyof TAFormProfile, v: string) =>
     setProfile((p) => ({ ...p, [k]: v }));
@@ -309,6 +348,8 @@ export default function TACalculatorStudio({
 
       setTaRows(Array.isArray(data?.travelData?.ta_bill) ? data.travelData.ta_bill : []);
       setContRows(Array.isArray(data?.travelData?.contingency_bill) ? data.travelData.contingency_bill : []);
+      if (data?.summary) setServerSummary(data.summary);
+      setWarningsConfirmed(false);
       setHasPreview(true);
       setStep(4);
       toast.success('TA & Contingency rows calculated! Review, edit & download.');
@@ -357,12 +398,19 @@ export default function TACalculatorStudio({
         body: JSON.stringify({
           profile,
           travelData: { ta_bill: taRows, contingency_bill: contRows },
+          taAdvance,
+          previousPayments,
+          confirmWarnings: validationWarnings.length === 0 ? true : warningsConfirmed,
           format,
           billFormat: profile.billFormatPreference,
         }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => null);
+        if (res.status === 409) {
+          toast.error('Please tick the warning confirmation box after reviewing period/duplicate alerts.');
+          return;
+        }
         throw new Error(err?.message || 'Download failed.');
       }
       const blob = await res.blob();
@@ -914,7 +962,9 @@ export default function TACalculatorStudio({
                           <thead className="bg-[#FAEBE2]/60 dark:bg-white/5 text-[10px] uppercase font-bold text-[#9A3F16] dark:text-amber-300">
                             <tr>
                               <th className="p-2 text-left">Date</th>
-                              <th className="p-2 text-left min-w-[240px]">Particulars</th>
+                              <th className="p-2 text-left min-w-[200px]">Particulars</th>
+                              <th className="p-2 text-left">Category</th>
+                              <th className="p-2 text-left">Receipt #</th>
                               <th className="p-2 text-right">KM</th>
                               <th className="p-2 text-right">Rate</th>
                               <th className="p-2 text-right">Amount (₹)</th>
@@ -926,8 +976,18 @@ export default function TACalculatorStudio({
                               <tr key={idx}>
                                 <td className="p-1"><input value={row.date} onChange={(e) => setContRows((p) => p.map((x, i) => (i === idx ? { ...x, date: e.target.value } : x)))} className="w-24 px-1.5 py-1 rounded border border-transparent hover:border-orange-300 bg-transparent outline-none" /></td>
                                 <td className="p-1"><input value={row.particulars} onChange={(e) => setContRows((p) => p.map((x, i) => (i === idx ? { ...x, particulars: e.target.value } : x)))} className="w-full px-1.5 py-1 rounded border border-transparent hover:border-orange-300 bg-transparent outline-none" /></td>
-                                <td className="p-1"><input value={row.km ?? ''} onChange={(e) => setContRows((p) => p.map((x, i) => (i === idx ? { ...x, km: e.target.value } : x)))} className="w-14 px-1 py-1 rounded border border-transparent hover:border-orange-300 bg-transparent text-right outline-none" /></td>
-                                <td className="p-1"><input value={row.rate ?? ''} onChange={(e) => setContRows((p) => p.map((x, i) => (i === idx ? { ...x, rate: e.target.value } : x)))} className="w-14 px-1 py-1 rounded border border-transparent hover:border-orange-300 bg-transparent text-right outline-none" /></td>
+                                <td className="p-1">
+                                  <select value={row.category || ''} onChange={(e) => setContRows((p) => p.map((x, i) => (i === idx ? { ...x, category: (e.target.value || undefined) as any } : x)))} className="text-[11px] bg-transparent border border-transparent hover:border-orange-300 rounded px-1 py-1 outline-none">
+                                    <option value="">Auto</option>
+                                    <option value="local_conveyance">Conveyance</option>
+                                    <option value="fixed_office">Office (Fixed)</option>
+                                    <option value="lodging">Lodging</option>
+                                    <option value="other">Other</option>
+                                  </select>
+                                </td>
+                                <td className="p-1"><input value={row.receiptNo ?? ''} placeholder="Opt." onChange={(e) => setContRows((p) => p.map((x, i) => (i === idx ? { ...x, receiptNo: e.target.value } : x)))} className="w-20 px-1.5 py-1 rounded border border-transparent hover:border-orange-300 bg-transparent outline-none" /></td>
+                                <td className="p-1"><input value={row.km ?? ''} onChange={(e) => setContRows((p) => p.map((x, i) => (i === idx ? { ...x, km: e.target.value } : x)))} className="w-12 px-1 py-1 rounded border border-transparent hover:border-orange-300 bg-transparent text-right outline-none" /></td>
+                                <td className="p-1"><input value={row.rate ?? ''} onChange={(e) => setContRows((p) => p.map((x, i) => (i === idx ? { ...x, rate: e.target.value } : x)))} className="w-12 px-1 py-1 rounded border border-transparent hover:border-orange-300 bg-transparent text-right outline-none" /></td>
                                 <td className="p-1"><input type="number" value={row.amount} onChange={(e) => setContRows((p) => p.map((x, i) => (i === idx ? { ...x, amount: parseFloat(e.target.value) || 0 } : x)))} className="w-20 px-1 py-1 rounded border border-transparent hover:border-orange-300 bg-transparent text-right font-bold outline-none" /></td>
                                 <td className="p-1"><button type="button" onClick={() => setContRows((p) => p.filter((_, i) => i !== idx))} className="text-slate-400 hover:text-rose-500 p-1 cursor-pointer"><Trash2 size={13} /></button></td>
                               </tr>
@@ -937,26 +997,128 @@ export default function TACalculatorStudio({
                       </div>
                     </div>
 
+                    {/* Rule Metadata & Validation Panel */}
+                    <div className="rounded-2xl border border-[#0A2E2E]/12 dark:border-white/10 bg-[#FBF8F3] dark:bg-white/[0.03] p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-extrabold text-[#0A2E2E] dark:text-teal-200 flex items-center gap-1.5">
+                          <Info size={14} /> Rule Basis:{' '}
+                          <span className="font-mono font-bold">
+                            {serverSummary?.ruleMetadata?.status === 'RULE_VERIFICATION_REQUIRED'
+                              ? 'RULE VERIFICATION REQUIRED'
+                              : serverSummary?.ruleMetadata?.ruleId || 'RBE-35-2024-DA50'}
+                          </span>
+                        </span>
+                        {serverSummary?.ruleMetadata?.effectiveFrom && (
+                          <span className="text-[11px] text-[#5C625F] dark:text-[#98A29E]">
+                            Effective {serverSummary.ruleMetadata.effectiveFrom} • Base ₹{serverSummary.ruleMetadata.baseRate ?? baseRate}/day
+                          </span>
+                        )}
+                      </div>
+
+                      {validationErrors.length > 0 && (
+                        <div className="rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 p-3 space-y-1">
+                          <div className="text-xs font-extrabold text-rose-800 dark:text-rose-200">
+                            Errors to fix before export ({validationErrors.length}):
+                          </div>
+                          {validationErrors.map((e, i) => (
+                            <div key={i} className="text-[11px] text-rose-700 dark:text-rose-300">• {e.message}</div>
+                          ))}
+                        </div>
+                      )}
+
+                      {validationWarnings.length > 0 && (
+                        <div className="rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 p-3 space-y-2">
+                          <div className="text-xs font-extrabold text-amber-900 dark:text-amber-200">
+                            Review Warnings ({validationWarnings.length}):
+                          </div>
+                          <ul className="space-y-1">
+                            {validationWarnings.map((w, i) => (
+                              <li key={i} className="text-[11px] text-amber-800 dark:text-amber-300">• {w.message}</li>
+                            ))}
+                          </ul>
+                          {serverSummary?.validation?.duplicateReceipts?.length > 0 && (
+                            <div className="text-[11px] font-bold text-amber-900 dark:text-amber-100">
+                              Unique Contingency (excluding suspected duplicates): ₹{Number(serverSummary.contingencyUniqueTotal || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })} vs Raw Total: ₹{contTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                            </div>
+                          )}
+                          <label className="flex items-center gap-2 text-[11px] font-bold text-amber-900 dark:text-amber-100 cursor-pointer pt-1">
+                            <input
+                              type="checkbox"
+                              checked={warningsConfirmed}
+                              onChange={(e) => setWarningsConfirmed(e.target.checked)}
+                              className="accent-amber-600 w-3.5 h-3.5"
+                            />
+                            I have reviewed these period/duplicate warnings and confirm export.
+                          </label>
+                        </div>
+                      )}
+
+                      {/* TA Advance & Previous Payments */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                        <div>
+                          <label className="block text-[10px] font-bold uppercase tracking-wider text-[#5C625F] mb-1">
+                            TA Advance Already Received (₹)
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={taAdvance || ''}
+                            placeholder="0"
+                            onChange={(e) => setTaAdvance(Math.max(0, parseFloat(e.target.value) || 0))}
+                            className="w-full px-3 py-2 rounded-xl bg-white dark:bg-black/25 border border-[#0A2E2E]/15 text-xs font-mono outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold uppercase tracking-wider text-[#5C625F] mb-1">
+                            Previous Payments / Adjustments (₹)
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={previousPayments || ''}
+                            placeholder="0"
+                            onChange={(e) => setPreviousPayments(Math.max(0, parseFloat(e.target.value) || 0))}
+                            className="w-full px-3 py-2 rounded-xl bg-white dark:bg-black/25 border border-[#0A2E2E]/15 text-xs font-mono outline-none"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
                     {/* Obsidian Vault Grand Total Summary */}
-                    <div className="obsidian-vault rounded-2xl p-5 text-[#FBF8F3] grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div className="obsidian-vault rounded-2xl p-5 text-[#FBF8F3] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                       <div>
-                        <div className="text-[10px] font-mono uppercase tracking-wider text-teal-200">TA Amount</div>
-                        <div className="text-2xl font-extrabold font-mono text-emerald-300 mt-1">
+                        <div className="text-[10px] font-mono uppercase tracking-wider text-teal-200">TA Total</div>
+                        <div className="text-xl font-extrabold font-mono text-emerald-300 mt-1">
                           ₹{taTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                         </div>
+                        <div className="text-[10px] text-teal-200/80 italic mt-0.5">{taWords}</div>
                       </div>
                       <div>
-                        <div className="text-[10px] font-mono uppercase tracking-wider text-teal-200">Contingency</div>
-                        <div className="text-2xl font-extrabold font-mono text-amber-300 mt-1">
+                        <div className="text-[10px] font-mono uppercase tracking-wider text-teal-200">Contingency Total</div>
+                        <div className="text-xl font-extrabold font-mono text-amber-300 mt-1">
                           ₹{contTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                         </div>
+                        <div className="text-[10px] text-teal-200/80 italic mt-0.5">{contWords}</div>
                       </div>
                       <div>
-                        <div className="text-[10px] font-mono uppercase tracking-wider text-teal-200">Grand Total</div>
-                        <div className="text-2xl font-extrabold font-mono text-white mt-1">
-                          ₹{grandTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                        <div className="text-[10px] font-mono uppercase tracking-wider text-teal-200">Gross / Deductions</div>
+                        <div className="text-xl font-extrabold font-mono text-white mt-1">
+                          ₹{grossTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                         </div>
-                        <div className="text-[10px] text-teal-200 italic mt-0.5">{inrWordsSimple(taTotal)} (TA)</div>
+                        <div className="text-[10px] text-teal-200/80 mt-0.5">
+                          Less Advance/Paid: ₹{totalDeductions.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] font-mono uppercase tracking-wider text-teal-200">
+                          {recoveryAmount > 0 ? 'Recovery Due' : 'Net Payable'}
+                        </div>
+                        <div className={cn('text-xl font-extrabold font-mono mt-1', recoveryAmount > 0 ? 'text-rose-300' : 'text-emerald-200')}>
+                          ₹{(recoveryAmount > 0 ? recoveryAmount : netPayable).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                        </div>
+                        <div className="text-[10px] text-teal-200/80 italic mt-0.5">
+                          {recoveryAmount > 0 ? 'Excess paid — review recovery' : netWords}
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -1160,13 +1322,14 @@ export default function TACalculatorStudio({
               Key Railway TA &amp; Contingency Rules
             </h3>
             <ul className="space-y-2 text-xs text-[#3B4442] dark:text-slate-300 leading-relaxed">
-              <li>• <strong>Absence &lt; 6 hrs:</strong> 30% of Base Rate | <strong>6–12 hrs:</strong> 70% | <strong>&gt; 12 hrs:</strong> 100%.</li>
-              <li>• <strong>Midnight Split Rule:</strong> Ongoing overnight train uses exact <code>-</code> (never <code>00:00</code>/<code>24:00</code>); both tour days earn 100%.</li>
+              <li>• <strong>Absence Slabs (IREC Vol-II Rule 1617 / RBE 103/2017):</strong> &lt; 6 hrs = 30% | 6–12 hrs = 70% | &gt; 12 hrs = 100% per calendar day (IST).</li>
+              <li>• <strong>Actual Timestamps Preserved:</strong> Never replace arrival/departure with <code>23:59</code>. Crossing midnight splits duration into calendar-day segments without automatically granting 100% on both days.</li>
               <li>• <strong>Pure Halt Day:</strong> Full 24 hrs outstation with zero train movement consolidates as 200%, 300%, etc.</li>
+              <li>• <strong>Rule Verification:</strong> Dates before 01.07.2017 or unmapped Pay Levels are flagged <em>RULE VERIFICATION REQUIRED</em>.</li>
               <li>• <strong>8 KM Limit:</strong> No TA admissible within 8 km radius of HQ.</li>
               <li>• <strong>Free Boarding &amp; Lodging:</strong> Both free → 25%; only one free → 50%.</li>
               <li>• <strong>Leave on Tour:</strong> CL / RH / Sick Leave → 0% TA.</li>
-              <li>• <strong>Road Mileage (Contingency):</strong> Auto/Scooter ₹15/km • Car/Taxi ₹30/km (or actual receipt).</li>
+              <li>• <strong>Fixed Office Expenses:</strong> Printing, postage &amp; stationery do not require KM/Rate; zero KM is valid.</li>
             </ul>
           </div>
         </div>
