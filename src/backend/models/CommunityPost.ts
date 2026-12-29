@@ -33,7 +33,7 @@ export interface ICommunityPost extends Document {
   updatedAt: Date;
 }
 
-const ninetyDaysFromNow = () => new Date(Date.now() + 90 * 24 * 60 * 60 * 1000);
+const fiveYearsFromNow = () => new Date(Date.now() + 1825 * 24 * 60 * 60 * 1000);
 
 const communityPostSchema = new Schema<ICommunityPost>(
   {
@@ -71,7 +71,7 @@ const communityPostSchema = new Schema<ICommunityPost>(
     isActive: { type: Boolean, default: true, index: true },
     reportCount: { type: Number, default: 0 },
     reportedBy: [{ type: String }],
-    expiresAt: { type: Date, default: ninetyDaysFromNow },
+    expiresAt: { type: Date, default: fiveYearsFromNow },
   },
   { timestamps: true }
 );

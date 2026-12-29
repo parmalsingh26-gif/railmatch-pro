@@ -8,7 +8,9 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import EligibilityBreakdownModal from './EligibilityBreakdownModal';
-import { TransferCard } from './TransferCard';
+import { TransferCard, type TransferCardData } from './TransferCard';
+import { toast } from 'sonner';
+import { downloadOrShareTransferPoster } from '../lib/posterGenerator';
 import { useUser } from '../context/UserContext';
 import { apiFetch } from '../lib/api';
 import {
@@ -26,9 +28,11 @@ type SourceMode = 'all' | 'registered' | 'community';
 export default function SearchFilter({
   onNavigate,
   onRequireAuth,
+  onDraftAnnexure,
 }: {
   onNavigate?: (tab: string) => void;
   onRequireAuth?: (mode: 'login' | 'register', reason?: string) => void;
+  onDraftAnnexure?: (item: TransferCardData) => void;
 }) {
   const { user, transferRequest } = useUser();
   const [sourceMode, setSourceMode] = useState<SourceMode>('all');
@@ -225,9 +229,40 @@ export default function SearchFilter({
         message: `Found your profile on Search (${req.zone}, ${req.department}, GP ${req.gradePay}).`,
       }),
     });
-    setFeedback(ok ? `Connection request sent to ${req.userId?.name}!` : data?.message || 'Failed to connect.');
-    if (ok) setSelectedMatch(null);
+    const msg = ok ? `Connection request sent to ${req.userId?.name}!` : data?.message || 'Failed to connect.';
+    setFeedback(msg);
+    if (ok) {
+      toast.success(msg);
+      setSelectedMatch(null);
+    } else {
+      toast.error(msg);
+    }
     setTimeout(() => setFeedback(''), 3500);
+  };
+
+  const handleCopyLink = (rawId: string) => {
+    const url = `${window.location.origin}/listing/${rawId}`;
+    navigator.clipboard.writeText(url).catch(() => {});
+    toast.success('Direct share link copied!');
+  };
+
+  const handleSharePoster = async (item: TransferCardData) => {
+    try {
+      const res = await downloadOrShareTransferPoster(item, 'share');
+      toast.success(res === 'shared' ? 'Transfer poster shared!' : 'Poster PNG downloaded!');
+    } catch {
+      toast.error('Could not generate poster PNG.');
+    }
+  };
+
+  const handleReportPost = async (rawId: string) => {
+    if (!user) {
+      onRequireAuth?.('login', 'Sign in to report outdated or incorrect listings.');
+      return;
+    }
+    const { ok, data } = await apiFetch(`/api/community/posts/${rawId}/report`, { method: 'POST' });
+    if (ok) toast.success(data?.message || 'Reported to admin for review.');
+    else toast.error(data?.message || 'Could not report listing right now.');
   };
 
   const combinedCount =
@@ -436,7 +471,7 @@ export default function SearchFilter({
                   key={`reg-${req._id}`}
                   index={idx}
                   item={{
-                    id: `reg-${req._id}`,
+                    id: String(req._id),
                     listingType: 'hrms',
                     badgeLabel: req.userId?.isVerified ? 'Verified' : 'Active',
                     name: req.userId?.name || 'Railway Employee',
@@ -460,6 +495,9 @@ export default function SearchFilter({
                   onViewRules={() => setSelectedMatch({ req, evaluation: ev })}
                   onUnlock={() => onRequireAuth?.('register', 'Sign in or register free to connect with verified railway employees.')}
                   onConnect={!isSelf ? () => handleConnect(req, Boolean(ev?.requiresReversion)) : undefined}
+                  onDraftAnnexure={onDraftAnnexure}
+                  onCopyLink={() => handleCopyLink(String(req._id))}
+                  onSharePoster={handleSharePoster}
                 />
               );
             })}
@@ -471,7 +509,7 @@ export default function SearchFilter({
                   key={`comm-${post._id}`}
                   index={registeredItems.length + idx}
                   item={{
-                    id: `comm-${post._id}`,
+                    id: String(post._id),
                     listingType: 'pool',
                     badgeLabel: 'Active',
                     name: post.senderName || 'Railway Employee',
@@ -496,6 +534,10 @@ export default function SearchFilter({
                   onUnlock={() =>
                     onRequireAuth?.('register', 'Sign in or register free to view contact details for transfer listings.')
                   }
+                  onDraftAnnexure={onDraftAnnexure}
+                  onCopyLink={() => handleCopyLink(String(post._id))}
+                  onSharePoster={handleSharePoster}
+                  onReport={() => handleReportPost(String(post._id))}
                 />
               );
             })}

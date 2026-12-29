@@ -839,10 +839,18 @@ function AppContent() {
                   )}
                   <Suspense fallback={<TabLoader />}>
                     {activeTab === 'search' && (
-                      <SearchFilter onNavigate={handleNavigate} onRequireAuth={openAuth} />
+                      <SearchFilter
+                        onNavigate={handleNavigate}
+                        onRequireAuth={openAuth}
+                        onDraftAnnexure={handleDraftAnnexure}
+                      />
                     )}
                     {activeTab === 'matchmaker' && (
-                      <Matchmaker onNavigate={handleNavigate} onRequireAuth={openAuth} />
+                      <Matchmaker
+                        onNavigate={handleNavigate}
+                        onRequireAuth={openAuth}
+                        onDraftAnnexure={handleDraftAnnexure}
+                      />
                     )}
                     {activeTab === 'dashboard' && <Dashboard onNavigate={handleNavigate} />}
                     {activeTab === 'profile' && <UserProfile />}

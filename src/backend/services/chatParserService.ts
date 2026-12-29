@@ -37,13 +37,23 @@ export interface ParsedCommunityPost {
   warnings: string[];
 }
 
+export interface AmbiguousCandidate {
+  idx: number;
+  text: string;
+  sender?: string;
+  postedAt: string;
+  reason: 'unparsed' | 'low_confidence';
+}
+
 export interface ParseResult {
   posts: ParsedCommunityPost[];
+  ambiguousCandidates?: AmbiguousCandidate[];
   stats: {
     detectedFormat: Exclude<ChatFormat, 'auto'>;
     totalScanned: number;
     validFound: number;
     noiseSkipped: number;
+    datedBeforeCutoff?: number;
     duplicatesRemoved: number;
     durationMs: number;
   };
@@ -76,19 +86,23 @@ const NOISE_PATTERNS = [
 ];
 
 const TRANSFER_SIGNAL_RE =
-  /\b(?:mutual|transfer|trf|mt|want|wanted|need|required|chahiye|exchange|swap|gp|grade\s*pay|level|l-?[1-9]|group\s*d|hrms|alp|loco\s*pilot|station\s*master|asm|trackman|track\s*maintainer|pointsman|guard|train\s*manager|tc|tte|cctc|je|sse|tech|technician|clerk|os|jaa|esm|tcm|rpf|division|div|zone|nr|nwr|ncr|ner|nfr|wr|wcr|cr|er|ecr|ecor|sr|scr|scor|ser|secr|swr|mrk)\b/i;
+  /\b(?:mutual|transfer|trf|mt|want|wanted|need|required|chahiye|chahye|exchange|swap|gp|grade\s*pay|level|l-?[1-9]|group\s*d|hrms|alp|loco\s*pilot|station\s*master|asm|trackman|track\s*maintainer|pointsman|guard|train\s*manager|tc|tte|cctc|je|sse|tech|technician|clerk|os|jaa|esm|tcm|rpf|division|div|zone|nr|nwr|ncr|ner|nfr|wr|wcr|cr|er|ecr|ecor|sr|scr|scor|ser|secr|swr|mrk)\b/i;
 
-// Android WhatsApp: "12/05/2025, 10:30 am - Ramesh Kumar: ..." or "12/05/25, 22:15 - +91 98...: ..."
+// Broader candidate signal for Gemini AI smart filtering (captures Hinglish / unstructured transfer posts)
+const POTENTIAL_TRANSFER_CANDIDATE_RE =
+  /(?:(?<!\d)(?:\+91[\s-]?|0)?[6-9]\d{9}(?!\d)|\b(?:mutual|transfer|trf|mt|jana|aana|chahiye|chahye|swap|exchange|posting|posted|working|want(?:ed)?|need(?:ed)?|required|division|div|zone|station|stn|railway|rly|hrms|alp|loco|sm|asm|guard|trackman|pointsman|tech|je|sse|clerk|cctc|tte|tc|gp|level|group\s*d)\b|->|→|=>)/i;
+
+// Android WhatsApp: supports "/", "-", "." separators, YYYY-MM-DD, and narrow no-break spaces (\u202f, \u00a0) before am/pm
 const WA_ANDROID_RE =
-  /^(\d{1,2}\/\d{1,2}\/\d{2,4}),?\s+(\d{1,2}:\d{2}(?::\d{2})?(?:\s*[ap]\.?m\.?)?)\s*[-–]\s*([^:]{1,80}):\s*([\s\S]*)$/i;
+  /^(\d{1,4}[\/\-.]\d{1,2}[\/\-.]\d{1,4}),?[\s\u00a0\u202f]+(\d{1,2}:\d{2}(?::\d{2})?(?:[\s\u00a0\u202f]*[ap]\.?m\.?)?)[\s\u00a0\u202f]*[-–][\s\u00a0\u202f]*([^:]{1,80}):\s*([\s\S]*)$/i;
 // Android WhatsApp system line (no colon sender)
 const WA_ANDROID_SYS_RE =
-  /^(\d{1,2}\/\d{1,2}\/\d{2,4}),?\s+(\d{1,2}:\d{2}(?::\d{2})?(?:\s*[ap]\.?m\.?)?)\s*[-–]\s+/i;
+  /^(\d{1,4}[\/\-.]\d{1,2}[\/\-.]\d{1,4}),?[\s\u00a0\u202f]+(\d{1,2}:\d{2}(?::\d{2})?(?:[\s\u00a0\u202f]*[ap]\.?m\.?)?)[\s\u00a0\u202f]*[-–][\s\u00a0\u202f]+/i;
 // iOS WhatsApp: "[12/05/2025, 10:30:15 AM] Ramesh Kumar: ..."
 const WA_IOS_RE =
-  /^\[(\d{1,2}\/\d{1,2}\/\d{2,4}),?\s+(\d{1,2}:\d{2}(?::\d{2})?(?:\s*[ap]\.?m\.?)?)\]\s*([^:]{1,80}):\s*([\s\S]*)$/i;
+  /^\[(\d{1,4}[\/\-.]\d{1,2}[\/\-.]\d{1,4}),?[\s\u00a0\u202f]+(\d{1,2}:\d{2}(?::\d{2})?(?:[\s\u00a0\u202f]*[ap]\.?m\.?)?)\][\s\u00a0\u202f]*([^:]{1,80}):\s*([\s\S]*)$/i;
 const WA_IOS_SYS_RE =
-  /^\[(\d{1,2}\/\d{1,2}\/\d{2,4}),?\s+(\d{1,2}:\d{2}(?::\d{2})?(?:\s*[ap]\.?m\.?)?)\]\s+/i;
+  /^\[(\d{1,4}[\/\-.]\d{1,2}[\/\-.]\d{1,4}),?[\s\u00a0\u202f]+(\d{1,2}:\d{2}(?::\d{2})?(?:[\s\u00a0\u202f]*[ap]\.?m\.?)?)\][\s\u00a0\u202f]+/i;
 
 // Precompiled combined alternation regexes (longest-first) — O(1) scan instead of looping 100+ regexes per message
 const escapeAlias = (k: string) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -117,16 +131,25 @@ const AMBIGUOUS_STATION_WORDS = new Set(['THE', 'AND']);
 const SR_POST_PREFIX_RE = /^sr\.?\s*(?:clerk|guard|cc|cctc|tech|alp|lp|sm|je|sse|section|commercial|ticket|dm|os|accounts)\b/i;
 
 function parseDateFlexible(datePart: string, timePart?: string): Date {
-  const parts = datePart.split('/').map((n) => parseInt(n, 10));
+  const parts = datePart.split(/[\/\-.]/).map((n) => parseInt(n, 10));
   if (parts.length === 3 && parts.every((n) => !Number.isNaN(n))) {
-    let [d, m, y] = parts;
-    if (y < 100) y += 2000;
-    // Handle MM/DD/YYYY if second number > 12
-    if (m > 12 && d <= 12) [d, m] = [m, d];
+    let d: number;
+    let m: number;
+    let y: number;
+    // Support YYYY-MM-DD / YYYY/MM/DD / YYYY.MM.DD
+    if (parts[0] >= 1900) {
+      [y, m, d] = parts;
+    } else {
+      [d, m, y] = parts;
+      if (y < 100) y += 2000;
+      // Handle MM/DD/YYYY if second number > 12
+      if (m > 12 && d <= 12) [d, m] = [m, d];
+    }
     let hours = 12;
     let mins = 0;
     if (timePart) {
-      const tm = timePart.match(/(\d{1,2}):(\d{2})(?::\d{2})?\s*([ap]\.?m\.?)?/i);
+      const normalizedTime = timePart.replace(/[\u00a0\u202f]/g, ' ');
+      const tm = normalizedTime.match(/(\d{1,2}):(\d{2})(?::\d{2})?\s*([ap]\.?m\.?)?/i);
       if (tm) {
         hours = parseInt(tm[1], 10);
         mins = parseInt(tm[2], 10);
@@ -410,9 +433,22 @@ function splitCurrentAndWanted(text: string): { currentPart: string; wantedPart:
   // Fallback 2: inline "wanted / want / need / required / chahiye" (O(N), zero backtracking)
   const mWant = INLINE_WANT_SEP_RE.exec(text);
   if (mWant && mWant.index > 0) {
+    const afterWant = text.slice(mWant.index + mWant[0].length);
+    // Handle phrases like "Mutual needed from Bhavnagar to Jaipur" or "Want transfer from Kota to Ajmer"
+    const mFromAfter = /\bfrom\b\s+/i.exec(afterWant);
+    if (mFromAfter && mFromAfter.index < 30) {
+      const fromBody = afterWant.slice(mFromAfter.index + mFromAfter[0].length);
+      const mToAfterFrom = INLINE_TO_SEP_RE.exec(fromBody);
+      if (mToAfterFrom && mToAfterFrom.index > 0) {
+        return {
+          currentPart: fromBody.slice(0, mToAfterFrom.index),
+          wantedPart: fromBody.slice(mToAfterFrom.index + mToAfterFrom[0].length),
+        };
+      }
+    }
     return {
       currentPart: text.slice(0, mWant.index),
-      wantedPart: text.slice(mWant.index + mWant[0].length),
+      wantedPart: afterWant,
     };
   }
 
@@ -564,11 +600,15 @@ export function parseChatDump(input: {
   sourceGroup?: string;
   maxPosts?: number;
   sinceDate?: string;
+  collectAmbiguous?: boolean;
+  maxAmbiguous?: number;
 }): ParseResult {
   const startedAt = Date.now();
   const rawText = String(input.rawText || '');
   const requestedFormat = input.format || 'auto';
-  const maxPosts = Math.max(1, Math.min(5000, input.maxPosts || 5000));
+  const maxPosts = Math.max(1, Math.min(10000, input.maxPosts || 10000));
+  const collectAmbiguous = Boolean(input.collectAmbiguous);
+  const maxAmbiguous = Math.max(0, Math.min(600, input.maxAmbiguous ?? 400));
   const sinceMs = input.sinceDate ? new Date(input.sinceDate).getTime() : NaN;
   const hasSinceFilter = !Number.isNaN(sinceMs) && sinceMs > 0;
 
@@ -617,19 +657,41 @@ export function parseChatDump(input: {
   const effectiveGroup = (inferredGroup || 'Railway Mutual Group').slice(0, 120);
 
   const posts: ParsedCommunityPost[] = [];
+  const ambiguousCandidates: AmbiguousCandidate[] = [];
   const seenHashes = new Set<string>();
   const seenDedupKeys = new Set<string>();
   let noiseSkipped = 0;
+  let datedBeforeCutoff = 0;
   let duplicatesRemoved = 0;
 
-  for (const chunk of chunks) {
+  const pushAmbiguous = (
+    idx: number,
+    text: string,
+    sender: string | undefined,
+    postedAt: Date | undefined,
+    reason: 'unparsed' | 'low_confidence'
+  ) => {
+    if (!collectAmbiguous || ambiguousCandidates.length >= maxAmbiguous) return;
+    if (text.length < 18 || NOISE_PATTERNS.some((re) => re.test(text))) return;
+    if (!POTENTIAL_TRANSFER_CANDIDATE_RE.test(text)) return;
+    ambiguousCandidates.push({
+      idx,
+      text: text.slice(0, 1200),
+      sender,
+      postedAt: (postedAt || new Date()).toISOString(),
+      reason,
+    });
+  };
+
+  for (let chunkIdx = 0; chunkIdx < chunks.length; chunkIdx++) {
+    const chunk = chunks[chunkIdx];
     if (posts.length >= maxPosts) break;
     if (hasSinceFilter && chunk.postedAt && chunk.postedAt.getTime() < sinceMs) {
-      noiseSkipped++;
+      datedBeforeCutoff++;
       continue;
     }
     const text = chunk.text.trim();
-    if (text.length < 20) {
+    if (text.length < 18) {
       noiseSkipped++;
       continue;
     }
@@ -639,6 +701,7 @@ export function parseChatDump(input: {
     }
     if (!TRANSFER_SIGNAL_RE.test(text)) {
       noiseSkipped++;
+      pushAmbiguous(chunkIdx, text, chunk.sender, chunk.postedAt, 'unparsed');
       continue;
     }
 
@@ -655,6 +718,7 @@ export function parseChatDump(input: {
     // Short-circuit BEFORE post/GP/mobile extraction if no railway zone/division/station was found anywhere
     if (!currentLocs.zones[0] && wantedLocs.zones.length === 0) {
       noiseSkipped++;
+      pushAmbiguous(chunkIdx, text, chunk.sender, chunk.postedAt, 'unparsed');
       continue;
     }
 
@@ -720,6 +784,11 @@ export function parseChatDump(input: {
     seenHashes.add(hash);
     seenDedupKeys.add(dedupKey);
 
+    const finalConfidence = Math.min(100, confidence);
+    if (finalConfidence < 65) {
+      pushAmbiguous(chunkIdx, text, chunk.sender, chunk.postedAt, 'low_confidence');
+    }
+
     posts.push({
       contentHash: hash,
       dedupKey,
@@ -739,7 +808,7 @@ export function parseChatDump(input: {
       wantedDivisions: wantedLocs.divisions,
       wantedStations: wantedLocs.stations,
       rawMessage: rawSnippet,
-      confidence: Math.min(100, confidence),
+      confidence: finalConfidence,
       postedAt: (chunk.postedAt || new Date()).toISOString(),
       warnings,
     });
@@ -747,11 +816,13 @@ export function parseChatDump(input: {
 
   return {
     posts,
+    ...(collectAmbiguous ? { ambiguousCandidates } : {}),
     stats: {
       detectedFormat,
       totalScanned: chunks.length,
       validFound: posts.length,
       noiseSkipped,
+      datedBeforeCutoff,
       duplicatesRemoved,
       durationMs: Date.now() - startedAt,
     },

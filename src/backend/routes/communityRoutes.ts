@@ -1,7 +1,6 @@
 import express, { Request, Response } from 'express';
 import mongoose from 'mongoose';
 import rateLimit from 'express-rate-limit';
-import { GoogleGenAI } from '@google/genai';
 import { CommunityPost } from '../models/CommunityPost';
 import { TransferRequest } from '../models/TransferRequest';
 import { AuditLog } from '../models/AuditLog';
@@ -16,6 +15,7 @@ import {
   type ChatFormat,
   type ChatSource,
 } from '../services/chatParserService';
+import { runGeminiTransferFilter } from '../services/geminiChatFilterService';
 import {
   NEARBY_ZONES_MAP,
   areDivisionsNearby,
@@ -91,114 +91,87 @@ router.post('/parse', authenticateJWT, requireAdmin, async (req: AuthRequest, re
       format,
       source,
       sourceGroup,
-      maxPosts: 5000,
+      maxPosts: 10_000,
       sinceDate,
+      collectAmbiguous: Boolean(useAI && ENV.GEMINI_API_KEY),
+      maxAmbiguous: 400,
     });
 
     let aiEnhanced = false;
-    // Optional Gemini enhancement only when explicitly requested, key exists, and payload is manageable
-    if (!hasMessagesChunk && useAI && ENV.GEMINI_API_KEY && rawText.length <= 30_000 && parsed.posts.length < 50) {
-      try {
-        const ai = new GoogleGenAI({ apiKey: ENV.GEMINI_API_KEY });
-        const prompt = `Extract Indian Railways mutual transfer requests from the chat messages below.
-Return ONLY a valid JSON array (no markdown fences). Each item:
-{
-  "senderName": string,
-  "contactMobile": string (10 digits or ""),
-  "hrmsId": string (optional or ""),
-  "zone": string (full Indian Railways zone name like "Northern Railway"),
-  "division": string,
-  "station": string,
-  "department": string,
-  "post": string,
-  "gradePay": string ("1800"|"1900"|"2000"|"2400"|"2800"|"4200"|"4600"|"4800"|"5400"),
-  "category": "UR"|"OBC"|"SC"|"ST"|"EWS",
-  "wantedZones": string[],
-  "wantedDivisions": string[],
-  "wantedStations": string[],
-  "rawMessage": string
-}
+    let aiRescuedCount = 0;
+    let aiBatchesProcessed = 0;
+    let aiWarning = '';
 
-Text:
-${rawText.slice(0, 25_000)}`;
-        const response = await ai.models.generateContent({ model: 'gemini-2.5-flash', contents: prompt });
-        const jsonStr = (response.text || '[]').trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
-        const aiArr = JSON.parse(jsonStr);
-        if (Array.isArray(aiArr) && aiArr.length > 0) {
-          const effSource = source || (parsed.stats.detectedFormat === 'telegram_json' ? 'telegram' : 'whatsapp');
-          const effGroup = sourceGroup || 'Railway Mutual Group';
-          const aiPosts = aiArr
-            .filter((item: any) => item && (item.zone || (Array.isArray(item.wantedZones) && item.wantedZones.length > 0)))
-            .map((item: any) => {
-              const zone = String(item.zone || 'Unspecified').trim();
-              const department = normalizeDepartment(String(item.department || 'Operating (Traffic)'));
-              const gradePay = String(item.gradePay || '1800').replace(/[^0-9-]/g, '') || '1800';
-              const wantedZones = Array.isArray(item.wantedZones) ? item.wantedZones.map(String).filter(Boolean) : [];
-              const senderName = String(item.senderName || 'Group Member').slice(0, 80);
-              const contactMobile = String(item.contactMobile || '').replace(/\D/g, '').slice(-10);
-              const rawMessage = String(item.rawMessage || rawText.slice(0, 500)).slice(0, 1950);
-              return {
-                contentHash: computeContentHash({
-                  contactMobile: /^[6-9]\d{9}$/.test(contactMobile) ? contactMobile : undefined,
-                  senderName,
-                  zone,
-                  department,
-                  gradePay,
-                  wantedZones,
-                  rawMessage,
-                }),
-                dedupKey: computeDedupKey({
-                  hrmsId: item.hrmsId ? String(item.hrmsId).toUpperCase().slice(0, 12) : undefined,
-                  contactMobile: /^[6-9]\d{9}$/.test(contactMobile) ? contactMobile : undefined,
-                  senderName,
-                  zone,
-                  division: String(item.division || 'Unspecified').slice(0, 60),
-                  department,
-                  gradePay,
-                  wantedZones,
-                  wantedDivisions: Array.isArray(item.wantedDivisions) ? item.wantedDivisions.map(String) : [],
-                }),
-                source: effSource,
-                sourceGroup: effGroup,
-                senderName,
-                contactMobile: /^[6-9]\d{9}$/.test(contactMobile) ? contactMobile : undefined,
-                hrmsId: item.hrmsId ? String(item.hrmsId).toUpperCase().slice(0, 12) : undefined,
-                zone,
-                division: String(item.division || 'Unspecified').slice(0, 60),
-                station: String(item.station || 'Unspecified').toUpperCase().slice(0, 60),
-                department,
-                post: String(item.post || 'Unspecified').slice(0, 80),
-                gradePay,
-                category: ['UR', 'OBC', 'SC', 'ST', 'EWS'].includes(item.category) ? item.category : 'UR',
-                wantedZones,
-                wantedDivisions: Array.isArray(item.wantedDivisions) ? item.wantedDivisions.map(String) : [],
-                wantedStations: Array.isArray(item.wantedStations) ? item.wantedStations.map((s: any) => String(s).toUpperCase()) : [],
-                rawMessage,
-                confidence: 88,
-                postedAt: new Date().toISOString(),
-                warnings: [],
-              };
-            });
+    // Hybrid Gemini AI smart filter & extractor — works on BOTH Telegram JSON chunks AND WhatsApp TXT/raw uploads!
+    if (
+      useAI &&
+      ENV.GEMINI_API_KEY &&
+      Array.isArray(parsed.ambiguousCandidates) &&
+      parsed.ambiguousCandidates.length > 0
+    ) {
+      const effSource: ChatSource =
+        source || (parsed.stats.detectedFormat === 'telegram_json' ? 'telegram' : 'whatsapp');
+      const effGroup = (sourceGroup || 'Railway Mutual Group').slice(0, 120);
 
-          if (aiPosts.length > 0) {
-            // Prefer AI output when it found at least as many valid posts
-            if (aiPosts.length >= parsed.posts.length) {
-              parsed.posts = aiPosts;
-              parsed.stats.validFound = aiPosts.length;
-              aiEnhanced = true;
+      const aiResult = await runGeminiTransferFilter({
+        candidates: parsed.ambiguousCandidates,
+        source: effSource,
+        sourceGroup: effGroup,
+        maxBatches: 6,
+        batchSize: 40,
+      });
+
+      aiBatchesProcessed = aiResult.batchesProcessed;
+      if (aiResult.aiError) aiWarning = aiResult.aiError;
+
+      if (aiResult.rescuedPosts.length > 0) {
+        const seenHashes = new Set(parsed.posts.map((p) => p.contentHash));
+        const seenDedupKeys = new Set(parsed.posts.map((p) => p.dedupKey));
+        const postIndexByRaw = new Map<string, number>();
+        parsed.posts.forEach((p, idx) => {
+          postIndexByRaw.set(p.rawMessage.slice(0, 120), idx);
+        });
+
+        for (const rescued of aiResult.rescuedPosts) {
+          const existingIdx = postIndexByRaw.get(rescued.rawMessage.slice(0, 120));
+          if (existingIdx !== undefined) {
+            // Upgrade low-confidence regex parse with cleaner Gemini AI extraction
+            if (rescued.confidence >= parsed.posts[existingIdx].confidence) {
+              parsed.posts[existingIdx] = rescued;
+              seenHashes.add(rescued.contentHash);
+              seenDedupKeys.add(rescued.dedupKey);
+              aiRescuedCount++;
             }
+            continue;
           }
+          if (seenHashes.has(rescued.contentHash) || seenDedupKeys.has(rescued.dedupKey)) {
+            parsed.stats.duplicatesRemoved++;
+            continue;
+          }
+          seenHashes.add(rescued.contentHash);
+          seenDedupKeys.add(rescued.dedupKey);
+          parsed.posts.push(rescued);
+          postIndexByRaw.set(rescued.rawMessage.slice(0, 120), parsed.posts.length - 1);
+          aiRescuedCount++;
         }
-      } catch {
-        // Fallback silently to deterministic parser output
-        aiEnhanced = false;
+
+        parsed.stats.validFound = parsed.posts.length;
+        aiEnhanced = aiRescuedCount > 0 || aiBatchesProcessed > 0;
+      } else if (aiBatchesProcessed > 0) {
+        aiEnhanced = true;
       }
     }
 
     return res.json({
-      ...parsed,
+      posts: parsed.posts,
+      stats: {
+        ...parsed.stats,
+        aiRescuedCount,
+        aiBatchesProcessed,
+      },
       aiEnhanced,
       aiAvailable: Boolean(ENV.GEMINI_API_KEY),
+      ...(aiWarning ? { aiWarning } : {}),
     });
   } catch (err: any) {
     next(err);
@@ -255,7 +228,7 @@ router.post('/import', importLimiter, authenticateJWT, requireAdmin, requireDb, 
     }
 
     const siteCfg = await getSiteConfig();
-    const expiryMs = (siteCfg.listingExpiryDays || 90) * 24 * 60 * 60 * 1000;
+    const expiryMs = Math.max(siteCfg.listingExpiryDays || 1825, 365) * 24 * 60 * 60 * 1000;
     const now = new Date();
     const expiresAt = new Date(now.getTime() + expiryMs);
 
@@ -984,7 +957,7 @@ router.post('/quick-post', quickPostLimiter, optionalAuth, requireDb, async (req
         senderName: name,
       });
 
-      const expiresAt = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000);
+      const expiresAt = new Date(Date.now() + 1825 * 24 * 60 * 60 * 1000);
       savedListing = await CommunityPost.findOneAndUpdate(
         { dedupKey },
         {
@@ -1118,7 +1091,7 @@ router.post('/telegram-webhook', async (req: Request, res: Response) => {
       maxPosts: 3,
     });
 
-    const expiresAt = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000);
+    const expiresAt = new Date(Date.now() + 1825 * 24 * 60 * 60 * 1000);
     let saved = 0;
 
     for (const p of parsed.posts) {

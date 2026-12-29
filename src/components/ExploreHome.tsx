@@ -22,10 +22,14 @@ import {
   AlertTriangle,
   BellPlus,
   PlusCircle,
+  MessageCircle,
+  Copy,
+  FileCheck2,
 } from 'lucide-react';
 import { useUser } from '../context/UserContext';
 import { apiFetch } from '../lib/api';
 import { downloadOrShareTransferPoster } from '../lib/posterGenerator';
+import { buildWhatsAppTransferUrl, cleanIndianMobile, copyTextWithToast } from '../lib/contactActions';
 import { RAILWAY_DEPARTMENTS, RAILWAY_ZONES } from '../data/railwayMasterData';
 import { TransferCard, type TransferCardData } from './TransferCard';
 import { SpotlightCard } from './ui/SpotlightCard';
@@ -1088,13 +1092,41 @@ export default function ExploreHome({
                 {activeChain.cycle
                   .filter((node: any) => node.listingType !== 'you')
                   .map((partner: any, pIdx: number) => {
-                    const hasPhone =
-                      user &&
-                      !partner.phoneLocked &&
-                      partner.contactMobile &&
-                      !String(partner.contactMobile).includes('*');
+                    const mob = user && !partner.phoneLocked ? cleanIndianMobile(partner.contactMobile) : null;
+                    const waUrl = mob
+                      ? buildWhatsAppTransferUrl(
+                          { ...partner, contactMobile: mob },
+                          user
+                            ? {
+                                name: user.name,
+                                division: transferRequest?.division,
+                                zone: transferRequest?.zone,
+                                post: transferRequest?.post,
+                                gradePay: transferRequest?.gradePay,
+                              }
+                            : null
+                        )
+                      : null;
+                    const partnerCardData: TransferCardData = {
+                      id: String(partner.id || '').replace(/^(pool|reg)-/, ''),
+                      listingType: partner.listingType === 'hrms' ? 'hrms' : 'pool',
+                      badgeLabel: partner.isVerified ? 'Verified' : 'Active',
+                      name: partner.name,
+                      hrmsId: partner.hrmsId,
+                      zone: partner.zone,
+                      division: partner.division,
+                      station: partner.station || 'Unspecified',
+                      department: partner.department,
+                      post: partner.post || 'Unspecified',
+                      gradePay: String(partner.gradePay),
+                      category: partner.category || 'UR',
+                      wantedZones: partner.wantedZones || [],
+                      wantedDivisions: partner.wantedDivisions || [],
+                      contactMobile: mob || undefined,
+                    };
+
                     return (
-                      <SpotlightCard key={partner.id} className="rounded-2xl p-3.5 flex items-center justify-between gap-3">
+                      <SpotlightCard key={partner.id} className="rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div className="min-w-0">
                           <div className="text-xs font-bold text-[#0A2E2E] dark:text-[#F4F1EA] truncate flex items-center gap-1.5">
                             <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[#E4F2ED] text-[#0A2E2E] dark:bg-teal-950 dark:text-teal-300">
@@ -1106,30 +1138,66 @@ export default function ExploreHome({
                             {partner.division} ({getZoneCode(partner.zone)}) • {partner.post || partner.department} • GP ₹{partner.gradePay}
                           </div>
                         </div>
-                        {!user ? (
-                          <button
-                            onClick={() => onRequireAuth('register', 'Create your free account to unlock chain partner contacts.')}
-                            className="px-3 py-1.5 rounded-xl bg-[#0A2E2E] text-white text-[11px] font-bold flex items-center gap-1 shrink-0 cursor-pointer"
-                          >
-                            <Lock size={11} /> Unlock
-                          </button>
-                        ) : partner.listingType === 'hrms' ? (
-                          <button
-                            onClick={() => handleConnectHrms(partner)}
-                            className="px-3 py-1.5 rounded-xl bg-[#0A2E2E] text-white text-[11px] font-bold flex items-center gap-1 shrink-0 cursor-pointer"
-                          >
-                            Connect <ArrowRight size={11} />
-                          </button>
-                        ) : hasPhone ? (
-                          <a
-                            href={`tel:+91${partner.contactMobile}`}
-                            className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-[11px] font-bold font-mono flex items-center gap-1 shrink-0"
-                          >
-                            <Phone size={11} /> {partner.contactMobile}
-                          </a>
-                        ) : (
-                          <span className="text-[11px] font-semibold text-[#5C625F] shrink-0">Listed</span>
-                        )}
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          {onDraftAnnexure && (
+                            <button
+                              type="button"
+                              onClick={() => onDraftAnnexure(partnerCardData)}
+                              className="glass-chip p-1.5 rounded-xl text-[#C85A26] hover:bg-orange-50 transition-colors cursor-pointer"
+                              title="Draft Joint Annexure-A PDF"
+                              aria-label="Draft Annexure-A PDF"
+                            >
+                              <FileCheck2 size={13} />
+                            </button>
+                          )}
+                          {!user ? (
+                            <button
+                              onClick={() => onRequireAuth('register', 'Create your free account to unlock chain partner contacts.')}
+                              className="px-3 py-1.5 rounded-xl bg-[#0A2E2E] text-white text-[11px] font-bold flex items-center gap-1 shrink-0 cursor-pointer"
+                            >
+                              <Lock size={11} /> Unlock
+                            </button>
+                          ) : partner.listingType === 'hrms' ? (
+                            <button
+                              onClick={() => handleConnectHrms(partner)}
+                              className="px-3 py-1.5 rounded-xl bg-[#0A2E2E] text-white text-[11px] font-bold flex items-center gap-1 shrink-0 cursor-pointer"
+                            >
+                              Connect <ArrowRight size={11} />
+                            </button>
+                          ) : mob ? (
+                            <>
+                              <a
+                                href={`tel:+91${mob}`}
+                                className="px-2.5 py-1.5 rounded-xl bg-[#0D6B5E] hover:bg-[#0A574D] text-white text-[11px] font-bold font-mono flex items-center gap-1 shrink-0"
+                                title={`Call ${mob}`}
+                              >
+                                <Phone size={11} /> Call
+                              </a>
+                              {waUrl && (
+                                <a
+                                  href={waUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center gap-1 shrink-0"
+                                  title="Chat on WhatsApp"
+                                >
+                                  <MessageCircle size={11} /> WhatsApp
+                                </a>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => copyTextWithToast(mob, 'Mobile number')}
+                                className="glass-chip p-1.5 rounded-xl text-[#0A2E2E] dark:text-teal-200 hover:bg-white cursor-pointer"
+                                title={`Copy ${mob}`}
+                                aria-label="Copy mobile number"
+                              >
+                                <Copy size={12} />
+                              </button>
+                            </>
+                          ) : (
+                            <span className="text-[11px] font-semibold text-[#5C625F] shrink-0">Listed</span>
+                          )}
+                        </div>
                       </SpotlightCard>
                     );
                   })}

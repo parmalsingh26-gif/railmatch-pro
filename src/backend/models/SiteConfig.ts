@@ -63,7 +63,7 @@ export const DEFAULT_SITE_CONFIG: SiteConfigData = {
   maskGuestContacts: true,
   defaultIncludeNearby: true,
   includePoolInChains: true,
-  listingExpiryDays: 90,
+  listingExpiryDays: 1825,
   googleSiteVerification: '',
 };
 
@@ -96,7 +96,7 @@ const siteConfigSchema = new Schema<ISiteConfig>(
     maskGuestContacts: { type: Boolean, default: true },
     defaultIncludeNearby: { type: Boolean, default: true },
     includePoolInChains: { type: Boolean, default: true },
-    listingExpiryDays: { type: Number, default: 90, min: 15, max: 365 },
+    listingExpiryDays: { type: Number, default: 1825, min: 15, max: 3650 },
     googleSiteVerification: { type: String, default: '', trim: true, maxlength: 140 },
   },
   { timestamps: true }
@@ -142,7 +142,7 @@ export async function getSiteConfig(): Promise<SiteConfigData> {
       includePoolInChains: doc?.includePoolInChains ?? DEFAULT_SITE_CONFIG.includePoolInChains,
       listingExpiryDays:
         typeof doc?.listingExpiryDays === 'number'
-          ? Math.max(15, Math.min(365, doc.listingExpiryDays))
+          ? Math.max(15, Math.min(3650, doc.listingExpiryDays))
           : DEFAULT_SITE_CONFIG.listingExpiryDays,
       googleSiteVerification: doc?.googleSiteVerification || '',
     };

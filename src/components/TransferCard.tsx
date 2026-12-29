@@ -12,10 +12,14 @@ import {
   Flag,
   FileCheck2,
   Link2,
+  MessageCircle,
+  Copy,
 } from 'lucide-react';
 import { RAILWAY_ZONES } from '../data/railwayMasterData';
 import { SpotlightCard } from './ui/SpotlightCard';
 import { cn } from '../lib/cn';
+import { useUser } from '../context/UserContext';
+import { buildWhatsAppTransferUrl, cleanIndianMobile, copyTextWithToast } from '../lib/contactActions';
 
 export interface TransferCardData {
   id: string;
@@ -184,6 +188,7 @@ export const TransferCard: React.FC<{
   onReport?: (item: TransferCardData) => void;
   onDraftAnnexure?: (item: TransferCardData) => void;
   onCopyLink?: (item: TransferCardData) => void;
+  onOpenDetails?: (item: TransferCardData) => void;
 }> = React.memo(({
   item,
   variant = 'card',
@@ -198,7 +203,9 @@ export const TransferCard: React.FC<{
   onReport,
   onDraftAnnexure,
   onCopyLink,
+  onOpenDetails,
 }) => {
+  const { user, transferRequest } = useUser();
   const fromZoneCode = getZoneCode(item.zone);
   const fromBigCode = getStationCode(item.station, item.division, item.zone);
   const firstWantedZone = item.wantedZones?.[0] || '';
@@ -209,12 +216,23 @@ export const TransferCard: React.FC<{
       ? getStationCode('', firstWantedDiv, firstWantedZone)
       : 'ANY';
 
-  const hasUnlockedMobile =
-    isLoggedIn &&
-    item.listingType === 'pool' &&
-    !item.phoneLocked &&
-    item.contactMobile &&
-    !item.contactMobile.includes('*');
+  const cleanMobile =
+    isLoggedIn && !item.phoneLocked ? cleanIndianMobile(item.contactMobile) : null;
+  const hasUnlockedMobile = Boolean(cleanMobile);
+  const waUrl = cleanMobile
+    ? buildWhatsAppTransferUrl(
+        { ...item, contactMobile: cleanMobile },
+        user
+          ? {
+              name: user.name,
+              division: transferRequest?.division,
+              zone: transferRequest?.zone,
+              post: transferRequest?.post,
+              gradePay: transferRequest?.gradePay,
+            }
+          : null
+      )
+    : null;
 
   const strength = resolveStrength(item, compatibilityScore, compatibilityEligible);
 
@@ -236,19 +254,72 @@ export const TransferCard: React.FC<{
       <Lock size={11} /> View Contact
     </button>
   ) : item.listingType === 'hrms' ? (
-    <button
-      onClick={onConnect}
-      className="btn-shimmer px-3.5 py-2 rounded-xl bg-[#0A2E2E] hover:bg-[#072222] dark:bg-teal-600 dark:hover:bg-teal-500 text-[#FBF8F3] text-xs font-semibold flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer shrink-0 active:scale-95"
-    >
-      Connect <ArrowRight size={12} />
-    </button>
-  ) : hasUnlockedMobile ? (
-    <a
-      href={`tel:+91${item.contactMobile}`}
-      className="btn-shimmer px-3.5 py-2 rounded-xl bg-[#0D6B5E] hover:bg-[#0A574D] dark:bg-emerald-600 text-[#FBF8F3] text-xs font-semibold font-mono tabular-nums flex items-center gap-1.5 shadow-sm shrink-0 active:scale-95"
-    >
-      <Phone size={12} /> {item.contactMobile}
-    </a>
+    <div className="flex items-center gap-1.5 shrink-0">
+      {cleanMobile && (
+        <>
+          <a
+            href={`tel:+91${cleanMobile}`}
+            className="p-2 rounded-xl bg-[#0D6B5E]/10 hover:bg-[#0D6B5E]/20 text-[#0D6B5E] dark:text-teal-300 transition-colors"
+            title={`Call ${cleanMobile}`}
+            aria-label="Call employee"
+          >
+            <Phone size={13} />
+          </a>
+          {waUrl && (
+            <a
+              href={waUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="p-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white transition-colors"
+              title="Chat on WhatsApp"
+              aria-label="Chat on WhatsApp"
+            >
+              <MessageCircle size={13} />
+            </a>
+          )}
+        </>
+      )}
+      {onConnect && (
+        <button
+          onClick={onConnect}
+          className="btn-shimmer px-3.5 py-2 rounded-xl bg-[#0A2E2E] hover:bg-[#072222] dark:bg-teal-600 dark:hover:bg-teal-500 text-[#FBF8F3] text-xs font-semibold flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer shrink-0 active:scale-95"
+        >
+          Connect <ArrowRight size={12} />
+        </button>
+      )}
+    </div>
+  ) : hasUnlockedMobile && cleanMobile ? (
+    <div className="flex items-center gap-1.5 shrink-0">
+      <a
+        href={`tel:+91${cleanMobile}`}
+        className="btn-shimmer px-3 py-2 rounded-xl bg-[#0D6B5E] hover:bg-[#0A574D] dark:bg-teal-600 text-[#FBF8F3] text-xs font-semibold font-mono tabular-nums flex items-center gap-1 shadow-sm shrink-0 active:scale-95"
+        title={`Call ${cleanMobile}`}
+      >
+        <Phone size={12} /> <span className="hidden sm:inline">{cleanMobile}</span><span className="sm:hidden">Call</span>
+      </a>
+      {waUrl && (
+        <a
+          href={waUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="px-2.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1 shadow-sm shrink-0 active:scale-95"
+          title="Chat on WhatsApp"
+          aria-label="Chat on WhatsApp"
+        >
+          <MessageCircle size={13} />
+          <span className="hidden sm:inline">Chat</span>
+        </a>
+      )}
+      <button
+        type="button"
+        onClick={() => copyTextWithToast(cleanMobile, 'Mobile number')}
+        className="glass-chip p-2 rounded-xl text-[#0A2E2E] dark:text-teal-200 hover:bg-white transition-colors cursor-pointer shrink-0"
+        title="Copy mobile number"
+        aria-label="Copy mobile number"
+      >
+        <Copy size={13} />
+      </button>
+    </div>
   ) : (
     <span className="text-[11px] font-semibold text-[#5C625F] dark:text-[#98A29E] shrink-0 px-2">
       Listed
@@ -283,9 +354,19 @@ export const TransferCard: React.FC<{
 
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <h3 className="font-bold text-[#141C1B] dark:text-[#F4F1EA] text-[15px] tracking-tight truncate">
-                      {item.name}
-                    </h3>
+                    {onOpenDetails ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenDetails(item)}
+                        className="font-bold text-[#141C1B] dark:text-[#F4F1EA] text-[15px] tracking-tight truncate hover:underline text-left cursor-pointer"
+                      >
+                        {item.name}
+                      </button>
+                    ) : (
+                      <h3 className="font-bold text-[#141C1B] dark:text-[#F4F1EA] text-[15px] tracking-tight truncate">
+                        {item.name}
+                      </h3>
+                    )}
                     {statusPill}
                     {strength.level !== 'neutral' && strength.label && (
                       <span
@@ -370,9 +451,19 @@ export const TransferCard: React.FC<{
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <h3 className="font-bold text-[#141C1B] dark:text-[#F4F1EA] text-[15px] tracking-tight truncate">
-                  {item.name}
-                </h3>
+                {onOpenDetails ? (
+                  <button
+                    type="button"
+                    onClick={() => onOpenDetails(item)}
+                    className="font-bold text-[#141C1B] dark:text-[#F4F1EA] text-[15px] tracking-tight truncate hover:underline text-left cursor-pointer"
+                  >
+                    {item.name}
+                  </button>
+                ) : (
+                  <h3 className="font-bold text-[#141C1B] dark:text-[#F4F1EA] text-[15px] tracking-tight truncate">
+                    {item.name}
+                  </h3>
+                )}
                 {statusPill}
               </div>
               <p className="text-xs text-[#5C625F] dark:text-[#98A29E] mt-1 truncate">

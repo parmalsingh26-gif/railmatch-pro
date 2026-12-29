@@ -455,7 +455,7 @@ router.put('/config', async (req: AuthRequest, res: Response, next: any) => {
     if (typeof body.defaultIncludeNearby === 'boolean') update.defaultIncludeNearby = body.defaultIncludeNearby;
     if (typeof body.includePoolInChains === 'boolean') update.includePoolInChains = body.includePoolInChains;
     if (typeof body.listingExpiryDays === 'number' && Number.isFinite(body.listingExpiryDays)) {
-      update.listingExpiryDays = Math.max(15, Math.min(365, Math.round(body.listingExpiryDays)));
+      update.listingExpiryDays = Math.max(15, Math.min(3650, Math.round(body.listingExpiryDays)));
     }
     if (typeof body.googleSiteVerification === 'string') {
       update.googleSiteVerification = body.googleSiteVerification.trim().slice(0, 140);
@@ -687,7 +687,7 @@ router.post('/community-posts', async (req: AuthRequest, res: Response, next: an
     });
 
     const siteCfg = await getSiteConfig();
-    const expiresAt = new Date(Date.now() + (siteCfg.listingExpiryDays || 90) * 24 * 60 * 60 * 1000);
+    const expiresAt = new Date(Date.now() + (siteCfg.listingExpiryDays || 1825) * 24 * 60 * 60 * 1000);
 
     const created = await CommunityPost.create({
       contentHash,

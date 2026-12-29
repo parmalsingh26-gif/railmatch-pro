@@ -10,11 +10,14 @@ import {
   Lock,
   Phone,
   Search,
+  MessageCircle,
+  MessageSquare,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useUser } from '../context/UserContext';
 import { apiFetch } from '../lib/api';
 import { downloadOrShareTransferPoster } from '../lib/posterGenerator';
+import { buildWhatsAppTransferUrl, cleanIndianMobile, copyTextWithToast } from '../lib/contactActions';
 import type { TransferCardData } from './TransferCard';
 
 export default function ListingDetailView({
@@ -30,11 +33,13 @@ export default function ListingDetailView({
   onDraftAnnexure: (item: TransferCardData) => void;
   onExploreRoute: (query: string) => void;
 }) {
-  const { user } = useUser();
+  const { user, transferRequest } = useUser();
   const [item, setItem] = useState<TransferCardData | null>(null);
   const [routeQuery, setRouteQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [connecting, setConnecting] = useState(false);
+  const [connected, setConnected] = useState(false);
 
   useEffect(() => {
     setLoading(true);
@@ -54,6 +59,33 @@ export default function ListingDetailView({
     const url = `${window.location.origin}/listing/${listingId}`;
     navigator.clipboard.writeText(url).catch(() => {});
     toast.success('Direct share link copied!');
+  };
+
+  const handleConnectHrms = async () => {
+    if (!user) {
+      onRequireAuth('register', 'Sign in free to send a mutual transfer connection request.');
+      return;
+    }
+    if (!item?.hrmsId || item.hrmsId === user.hrmsId || connecting || connected) return;
+    setConnecting(true);
+    try {
+      const { ok, data } = await apiFetch('/api/connections', {
+        method: 'POST',
+        body: JSON.stringify({
+          targetHrmsId: item.hrmsId,
+          matchType: 'direct',
+          message: `Interested in mutual transfer (${item.zone} • ${item.division}).`,
+        }),
+      });
+      if (ok) {
+        setConnected(true);
+        toast.success(`Connection request sent to ${item.name}! Check Messages & Requests.`);
+      } else {
+        toast.error(data?.message || 'Could not send connection request.');
+      }
+    } finally {
+      setConnecting(false);
+    }
   };
 
   const handleSharePoster = async () => {
@@ -163,37 +195,98 @@ export default function ListingDetailView({
           </div>
 
           {/* Contact */}
-          <div className="rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 p-4 flex items-center justify-between gap-3 flex-wrap">
-            {user && item.contactMobile && !item.contactMobile.includes('*') ? (
-              <>
-                <div className="flex items-center gap-2 font-mono font-bold text-emerald-900 dark:text-emerald-200">
-                  <Phone size={16} /> {item.contactMobile}
-                </div>
-                <a
-                  href={`tel:${item.contactMobile}`}
-                  className="px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold"
-                >
-                  Call Now
-                </a>
-              </>
-            ) : (
-              <>
-                <div className="flex items-center gap-2 text-xs font-semibold text-emerald-900 dark:text-emerald-200">
-                  <Lock size={15} />
-                  {user ? 'Connect via HRMS chat or check profile.' : 'Sign in free to unlock contact number.'}
-                </div>
-                {!user && (
-                  <button
-                    type="button"
-                    onClick={() => onRequireAuth('register', 'Sign in free to unlock employee contact details.')}
-                    className="px-4 py-2 rounded-xl bg-[#0A2E2E] text-white text-xs font-bold cursor-pointer"
-                  >
-                    Unlock Contact
-                  </button>
+          {(() => {
+            const mob = user && !item.phoneLocked ? cleanIndianMobile(item.contactMobile) : null;
+            const waUrl = mob
+              ? buildWhatsAppTransferUrl(
+                  { ...item, contactMobile: mob },
+                  user
+                    ? {
+                        name: user.name,
+                        division: transferRequest?.division,
+                        zone: transferRequest?.zone,
+                        post: transferRequest?.post,
+                        gradePay: transferRequest?.gradePay,
+                      }
+                    : null
+                )
+              : null;
+            const canConnectHrms = Boolean(user && item.listingType === 'hrms' && item.hrmsId && item.hrmsId !== user.hrmsId);
+
+            return (
+              <div className="rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                {mob ? (
+                  <>
+                    <div className="flex items-center gap-2 font-mono font-bold text-emerald-900 dark:text-emerald-200">
+                      <Phone size={16} /> +91 {mob}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <a
+                        href={`tel:+91${mob}`}
+                        className="px-3.5 py-2 rounded-xl bg-[#0D6B5E] hover:bg-[#0A574D] text-white text-xs font-bold inline-flex items-center gap-1.5"
+                      >
+                        <Phone size={13} /> Call Now
+                      </a>
+                      {waUrl && (
+                        <a
+                          href={waUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                        >
+                          <MessageCircle size={13} /> WhatsApp
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => copyTextWithToast(mob, 'Mobile number')}
+                        className="px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-emerald-200 dark:border-emerald-700 text-emerald-900 dark:text-emerald-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Copy size={13} /> Copy
+                      </button>
+                      {canConnectHrms && (
+                        <button
+                          type="button"
+                          onClick={handleConnectHrms}
+                          disabled={connecting || connected}
+                          className="px-3.5 py-2 rounded-xl bg-[#0A2E2E] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-70"
+                        >
+                          <MessageSquare size={13} /> {connected ? 'Request Sent' : connecting ? 'Sending...' : 'Connect via HRMS'}
+                        </button>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="flex items-center gap-2 text-xs font-semibold text-emerald-900 dark:text-emerald-200">
+                      <Lock size={15} />
+                      {user ? 'Connect via HRMS chat or check profile.' : 'Sign in free to unlock contact number.'}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!user ? (
+                        <button
+                          type="button"
+                          onClick={() => onRequireAuth('register', 'Sign in free to unlock employee contact details.')}
+                          className="px-4 py-2 rounded-xl bg-[#0A2E2E] text-white text-xs font-bold cursor-pointer"
+                        >
+                          Unlock Contact
+                        </button>
+                      ) : canConnectHrms ? (
+                        <button
+                          type="button"
+                          onClick={handleConnectHrms}
+                          disabled={connecting || connected}
+                          className="px-4 py-2 rounded-xl bg-[#0A2E2E] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-70"
+                        >
+                          <MessageSquare size={13} /> {connected ? 'Request Sent' : connecting ? 'Sending...' : 'Send HRMS Connect Request'}
+                        </button>
+                      ) : null}
+                    </div>
+                  </>
                 )}
-              </>
-            )}
-          </div>
+              </div>
+            );
+          })()}
 
           {/* Actions */}
           <div className="grid sm:grid-cols-2 gap-2.5">

@@ -64,7 +64,7 @@ const TG_CHUNK_SIZE = 1500; // messages per server request
 const WA_CHUNK_BYTES = 1_500_000; // ~1.5 MB per server request
 const PREVIEW_PAGE_SIZE = 50;
 
-const WA_HEADER_START_RE = /^(?:\[)?\d{1,2}\/\d{1,2}\/\d{2,4},?\s+\d{1,2}:\d{2}/;
+const WA_HEADER_START_RE = /^(?:\[)?\d{1,4}[\/\-.]\d{1,2}[\/\-.]\d{1,4},?[\s\u00a0\u202f]+\d{1,2}:\d{2}/;
 
 function flattenTelegramText(text: unknown): string {
   if (typeof text === 'string') return text;
@@ -105,8 +105,11 @@ function splitTextIntoSafeChunks(text: string, maxChars: number): string[] {
   return chunks;
 }
 
-function computeSinceIso(range: 'all' | '90d' | '180d' | '365d'): string | undefined {
+type DateRangeOption = 'since2020' | 'all' | '365d' | '180d' | '90d';
+
+function computeSinceIso(range: DateRangeOption): string | undefined {
   if (range === 'all') return undefined;
+  if (range === 'since2020') return '2020-01-01T00:00:00.000Z';
   const days = range === '90d' ? 90 : range === '180d' ? 180 : 365;
   return new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
 }
@@ -119,11 +122,11 @@ export default function BulkChatImporter({ onImported }: { onImported?: () => vo
 
   const [source, setSource] = useState<'whatsapp' | 'telegram' | 'facebook'>('whatsapp');
   const [sourceGroup, setSourceGroup] = useState('');
-  const [dateRange, setDateRange] = useState<'all' | '90d' | '180d' | '365d'>('all');
+  const [dateRange, setDateRange] = useState<DateRangeOption>('since2020');
   const [customSinceIso, setCustomSinceIso] = useState<string | null>(null);
   const [refreshExisting, setRefreshExisting] = useState(false);
   const [checkpoints, setCheckpoints] = useState<ImportCheckpoint[]>([]);
-  const [useAI, setUseAI] = useState(false);
+  const [useAI, setUseAI] = useState(true);
 
   const [isProcessing, setIsProcessing] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
@@ -244,10 +247,14 @@ export default function BulkChatImporter({ onImported }: { onImported?: () => vo
       const allRows: ParsedRow[] = [];
       let totalScanned = 0;
       let noiseSkipped = 0;
+      let datedBeforeCutoff = 0;
       let duplicatesRemoved = 0;
+      let aiRescuedCount = 0;
+      let aiBatchesProcessed = 0;
       let detectedFormat = isLikelyJson ? 'telegram_json' : 'auto';
       let aiEnhancedAny = false;
       let aiAvailable = true;
+      let aiWarningMsg = '';
 
       if (isLikelyJson) {
         setProgressLabel('Reading Telegram JSON structure in browser...');
@@ -292,7 +299,7 @@ export default function BulkChatImporter({ onImported }: { onImported?: () => vo
           if (sinceMs > 0 && msg.date) {
             const dt = new Date(msg.date).getTime();
             if (!Number.isNaN(dt) && dt < sinceMs) {
-              noiseSkipped++;
+              datedBeforeCutoff++;
               continue;
             }
           }
@@ -323,25 +330,29 @@ export default function BulkChatImporter({ onImported }: { onImported?: () => vo
           return;
         }
 
-        const totalChunks = Math.ceil(filteredMessages.length / TG_CHUNK_SIZE);
+        const effectiveTgChunk = useAI ? 1000 : TG_CHUNK_SIZE;
+        const totalChunks = Math.ceil(filteredMessages.length / effectiveTgChunk);
         setProgress({ current: 0, total: totalChunks });
 
-        for (let i = 0; i < filteredMessages.length; i += TG_CHUNK_SIZE) {
-          const chunkIdx = Math.floor(i / TG_CHUNK_SIZE) + 1;
-          const chunk = filteredMessages.slice(i, i + TG_CHUNK_SIZE);
+        for (let i = 0; i < filteredMessages.length; i += effectiveTgChunk) {
+          const chunkIdx = Math.floor(i / effectiveTgChunk) + 1;
+          const chunk = filteredMessages.slice(i, i + effectiveTgChunk);
           setProgressLabel(
-            `Scanning chunk ${chunkIdx} / ${totalChunks} — ${allRows.length} unique transfer post(s) found...`
+            useAI
+              ? `Scanning chunk ${chunkIdx} / ${totalChunks} with Gemini AI filter — ${allRows.length} unique post(s) found...`
+              : `Scanning chunk ${chunkIdx} / ${totalChunks} — ${allRows.length} unique transfer post(s) found...`
           );
 
           const { ok, data } = await apiFetch('/api/community/parse', {
             method: 'POST',
-            timeoutMs: 60_000,
+            timeoutMs: 90_000,
             body: JSON.stringify({
               messages: chunk,
               format: 'telegram_json',
               source,
               sourceGroup: effectiveGroup,
               sinceDate: sinceIso,
+              useAI,
             }),
           });
 
@@ -352,8 +363,14 @@ export default function BulkChatImporter({ onImported }: { onImported?: () => vo
 
           if (data?.stats) {
             noiseSkipped += Number(data.stats.noiseSkipped) || 0;
+            datedBeforeCutoff += Number(data.stats.datedBeforeCutoff) || 0;
             duplicatesRemoved += Number(data.stats.duplicatesRemoved) || 0;
+            aiRescuedCount += Number(data.stats.aiRescuedCount) || 0;
+            aiBatchesProcessed += Number(data.stats.aiBatchesProcessed) || 0;
           }
+          if (data?.aiEnhanced) aiEnhancedAny = true;
+          if (data?.aiAvailable === false) aiAvailable = false;
+          if (data?.aiWarning && !aiWarningMsg) aiWarningMsg = String(data.aiWarning);
           for (const p of Array.isArray(data?.posts) ? data.posts : []) {
             if (seenHashes.has(p.contentHash) || (p.dedupKey && seenDedupKeys.has(p.dedupKey))) {
               duplicatesRemoved++;
@@ -384,14 +401,14 @@ export default function BulkChatImporter({ onImported }: { onImported?: () => vo
 
           const { ok, data } = await apiFetch('/api/community/parse', {
             method: 'POST',
-            timeoutMs: 60_000,
+            timeoutMs: 90_000,
             body: JSON.stringify({
               rawText: textChunks[i],
               format: 'auto',
               source,
               sourceGroup: sourceGroup.trim() || undefined,
               sinceDate: sinceIso,
-              useAI: textChunks.length === 1 ? useAI : false,
+              useAI,
             }),
           });
 
@@ -404,10 +421,14 @@ export default function BulkChatImporter({ onImported }: { onImported?: () => vo
             detectedFormat = data.stats.detectedFormat || detectedFormat;
             totalScanned += Number(data.stats.totalScanned) || 0;
             noiseSkipped += Number(data.stats.noiseSkipped) || 0;
+            datedBeforeCutoff += Number(data.stats.datedBeforeCutoff) || 0;
             duplicatesRemoved += Number(data.stats.duplicatesRemoved) || 0;
+            aiRescuedCount += Number(data.stats.aiRescuedCount) || 0;
+            aiBatchesProcessed += Number(data.stats.aiBatchesProcessed) || 0;
           }
           if (data?.aiEnhanced) aiEnhancedAny = true;
           if (data?.aiAvailable === false) aiAvailable = false;
+          if (data?.aiWarning && !aiWarningMsg) aiWarningMsg = String(data.aiWarning);
 
           for (const p of Array.isArray(data?.posts) ? data.posts : []) {
             if (seenHashes.has(p.contentHash) || (p.dedupKey && seenDedupKeys.has(p.dedupKey))) {
@@ -466,15 +487,20 @@ export default function BulkChatImporter({ onImported }: { onImported?: () => vo
         newFound: allRows.length - alreadyInDb,
         alreadyInDb,
         noiseSkipped,
+        datedBeforeCutoff,
         duplicatesRemoved,
+        aiRescuedCount,
+        aiBatchesProcessed,
       });
 
       if (aiEnhancedAny) {
-        setAiNote('Enhanced with server-side Gemini AI.');
+        setAiNote(
+          `Gemini AI filter ran ${aiBatchesProcessed} batch(es): rescued/upgraded ${aiRescuedCount.toLocaleString()} Hinglish/unstructured transfer post(s) and filtered non-transfer noise.`
+        );
       } else if (useAI && !aiAvailable) {
         setAiNote('GEMINI_API_KEY is not set on server — used instant built-in Indian Railways parser instead.');
-      } else if (useAI && loadedFileMeta?.storedInRef) {
-        setAiNote('Large file detected — used fast chunked offline parser (Gemini AI enhancement is only for small pasted batches).');
+      } else if (useAI && aiWarningMsg) {
+        setAiNote(`Gemini AI note (${aiWarningMsg}) — deterministic parser kept all structured transfer posts safely.`);
       }
     } catch (err: any) {
       setError(err?.message || 'Unexpected error while scanning file.');
@@ -668,13 +694,17 @@ export default function BulkChatImporter({ onImported }: { onImported?: () => vo
           </label>
           <select
             value={dateRange}
-            onChange={(e) => setDateRange(e.target.value as any)}
+            onChange={(e) => {
+              setDateRange(e.target.value as DateRangeOption);
+              setCustomSinceIso(null);
+            }}
             className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold outline-none"
           >
-            <option value="all">All Messages</option>
-            <option value="90d">Last 3 Months</option>
-            <option value="180d">Last 6 Months</option>
+            <option value="since2020">Since 2020 (2020+ Recommended)</option>
+            <option value="all">All Messages (No Date Limit)</option>
             <option value="365d">Last 1 Year</option>
+            <option value="180d">Last 6 Months</option>
+            <option value="90d">Last 3 Months</option>
           </select>
         </div>
       </div>
@@ -720,7 +750,7 @@ export default function BulkChatImporter({ onImported }: { onImported?: () => vo
       {loadedFileMeta?.storedInRef ? (
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3.5 bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 rounded-2xl text-xs text-indigo-900 dark:text-indigo-200">
           <span>
-            <strong>Large file ready in memory:</strong> {loadedFileMeta.name} ({sizeLabel}). Text preview is hidden to keep your browser super fast. Tip: select <strong>Last 6 Months</strong> above to skip very old posts.
+            <strong>Large file ready in memory:</strong> {loadedFileMeta.name} ({sizeLabel}). Text preview is hidden to keep your browser super fast. Default filter captures all genuine transfer posts <strong>since Jan 2020</strong> while skipping duplicates automatically.
           </span>
           <button
             type="button"
@@ -774,7 +804,7 @@ export default function BulkChatImporter({ onImported }: { onImported?: () => vo
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <label className="flex items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer">
           <input type="checkbox" checked={useAI} onChange={(e) => setUseAI(e.target.checked)} />
-          Enhance with Gemini AI (small pasted batches only)
+          Smart Gemini AI Filter — catches Hinglish/unstructured transfer posts &amp; removes non-transfer noise (works on Telegram JSON &amp; WhatsApp TXT)
         </label>
         <div className="flex gap-2">
           {(rawText || loadedFileMeta) && (
@@ -799,7 +829,7 @@ export default function BulkChatImporter({ onImported }: { onImported?: () => vo
 
       {/* Parse Summary */}
       {parseStats && (
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-center border-t border-slate-100 dark:border-slate-800 pt-4">
+        <div className="grid grid-cols-2 sm:grid-cols-6 gap-2.5 text-center border-t border-slate-100 dark:border-slate-800 pt-4">
           <div className="bg-slate-50 dark:bg-slate-800 p-3 rounded-xl">
             <div className="text-lg font-black text-slate-800 dark:text-white">{Number(parseStats.totalScanned).toLocaleString()}</div>
             <div className="text-[10px] font-bold text-slate-500 uppercase">Scanned</div>
@@ -808,13 +838,19 @@ export default function BulkChatImporter({ onImported }: { onImported?: () => vo
             <div className="text-lg font-black text-emerald-700 dark:text-emerald-400">{Number(parseStats.newFound ?? parseStats.validFound).toLocaleString()}</div>
             <div className="text-[10px] font-bold text-emerald-600 uppercase">New to Add</div>
           </div>
+          <div className="bg-indigo-50 dark:bg-indigo-950/40 p-3 rounded-xl border border-indigo-200 dark:border-indigo-800">
+            <div className="text-lg font-black text-indigo-700 dark:text-indigo-400">{Number(parseStats.aiRescuedCount || 0).toLocaleString()}</div>
+            <div className="text-[10px] font-bold text-indigo-600 uppercase">AI Rescued</div>
+          </div>
           <div className="bg-slate-100 dark:bg-slate-800/80 p-3 rounded-xl">
             <div className="text-lg font-black text-slate-600 dark:text-slate-300">{Number(parseStats.alreadyInDb || 0).toLocaleString()}</div>
             <div className="text-[10px] font-bold text-slate-500 uppercase">Already in DB</div>
           </div>
           <div className="bg-amber-50 dark:bg-amber-950/40 p-3 rounded-xl">
             <div className="text-lg font-black text-amber-700 dark:text-amber-400">{Number(parseStats.noiseSkipped).toLocaleString()}</div>
-            <div className="text-[10px] font-bold text-amber-600 uppercase">Skipped</div>
+            <div className="text-[10px] font-bold text-amber-600 uppercase">
+              Noise{parseStats.datedBeforeCutoff ? ` (+${Number(parseStats.datedBeforeCutoff).toLocaleString()} pre-cutoff)` : ''}
+            </div>
           </div>
           <div className="bg-blue-50 dark:bg-blue-950/40 p-3 rounded-xl">
             <div className="text-lg font-black text-blue-700 dark:text-blue-400">{Number(parseStats.duplicatesRemoved).toLocaleString()}</div>
@@ -1000,6 +1036,11 @@ export default function BulkChatImporter({ onImported }: { onImported?: () => vo
                       >
                         {row.confidence}%
                       </span>
+                      {row.postedAt && (
+                        <div className="text-[10px] font-mono text-slate-500 mt-1 whitespace-nowrap">
+                          {new Date(row.postedAt).toLocaleDateString('en-IN')}
+                        </div>
+                      )}
                     </td>
                     <td className="p-2.5 align-top">
                       <button

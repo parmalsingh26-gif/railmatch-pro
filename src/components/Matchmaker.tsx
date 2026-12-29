@@ -15,10 +15,16 @@ import {
   Phone,
   Lock,
   Map as MapIcon,
+  MessageCircle,
+  Copy,
+  FileCheck2,
 } from 'lucide-react';
+import { toast } from 'sonner';
 import type { MatchCycle } from '../types';
 import { useUser } from '../context/UserContext';
 import { apiFetch } from '../lib/api';
+import { buildWhatsAppTransferUrl, cleanIndianMobile, copyTextWithToast } from '../lib/contactActions';
+import type { TransferCardData } from './TransferCard';
 import EligibilityBreakdownModal from './EligibilityBreakdownModal';
 import { ChainConnectionMap } from './ui/ChainConnectionMap';
 import { RailwayRuleEngine, type MasterProfile } from '../railwayRuleEngine';
@@ -27,9 +33,11 @@ import { normalizeDepartment } from '../data/railwayMasterData';
 export default function Matchmaker({
   onNavigate,
   onRequireAuth,
+  onDraftAnnexure,
 }: {
   onNavigate?: (tab: string) => void;
   onRequireAuth?: (mode: 'login' | 'register', reason?: string) => void;
+  onDraftAnnexure?: (item: TransferCardData) => void;
 }) {
   const { user, transferRequest } = useUser();
   const [tab, setTab] = useState<'chains' | 'group'>('chains');
@@ -110,12 +118,24 @@ export default function Matchmaker({
 
   const handleConnectCycle = async (match: MatchCycle) => {
     if (!user) return;
-    const partners = match.cycle.filter((e) => e.hrmsId !== user.hrmsId);
-    if (partners.length === 0) return;
+    const allPartners = match.cycle.filter((e) => e.hrmsId !== user.hrmsId);
+    const hrmsPartners = allPartners.filter((e) => e.listingType !== 'pool');
+    const poolPartners = allPartners.filter((e) => e.listingType === 'pool');
+
+    if (hrmsPartners.length === 0) {
+      const msg =
+        poolPartners.length > 0
+          ? 'This cycle uses directory listings — please contact partner(s) directly using the Call / WhatsApp buttons on each card!'
+          : 'No HRMS partners to connect in this cycle.';
+      setFeedback(msg);
+      toast.info(msg);
+      setTimeout(() => setFeedback(''), 5000);
+      return;
+    }
 
     let sent = 0;
     let lastMsg = '';
-    for (const partner of partners) {
+    for (const partner of hrmsPartners) {
       const { ok, data } = await apiFetch('/api/connections', {
         method: 'POST',
         body: JSON.stringify({
@@ -132,15 +152,22 @@ export default function Matchmaker({
 
     if (sent > 0) {
       setConnectedIds((prev) => [...prev, match.id]);
-      setFeedback(
-        partners.length === 1
-          ? `Connection request sent to ${partners[0].name}! Check Messages & Requests.`
-          : `Sent ${sent} of ${partners.length} chain connection request(s)! Check Messages & Requests.`
-      );
+      const poolNote =
+        poolPartners.length > 0
+          ? ` Also call/WhatsApp the ${poolPartners.length} directory partner(s) directly on their card.`
+          : ' Check Messages & Requests.';
+      const msg =
+        hrmsPartners.length === 1
+          ? `Connection request sent to ${hrmsPartners[0].name}!${poolNote}`
+          : `Sent ${sent} of ${hrmsPartners.length} HRMS connection request(s)!${poolNote}`;
+      setFeedback(msg);
+      toast.success(msg);
     } else {
-      setFeedback(lastMsg || 'Could not send connection request.');
+      const errMsg = lastMsg || 'Could not send connection request.';
+      setFeedback(errMsg);
+      toast.error(errMsg);
     }
-    setTimeout(() => setFeedback(''), 4000);
+    setTimeout(() => setFeedback(''), 4500);
   };
 
   const openRulesForMatch = (match: MatchCycle) => {
@@ -368,12 +395,21 @@ export default function Matchmaker({
                 <MatchCard
                   key={match.id}
                   match={match}
+                  currentUserHrmsId={user.hrmsId}
+                  viewerInfo={{
+                    name: user.name,
+                    division: transferRequest?.division,
+                    zone: transferRequest?.zone,
+                    post: transferRequest?.post,
+                    gradePay: transferRequest?.gradePay,
+                  }}
                   defaultShowMap={idx === 0}
                   isSaved={savedIds.includes(match.id)}
                   isConnected={connectedIds.includes(match.id)}
                   onBookmark={handleBookmark}
                   onConnect={handleConnectCycle}
                   onViewRules={openRulesForMatch}
+                  onDraftAnnexure={onDraftAnnexure}
                 />
               ))}
             </div>
@@ -404,8 +440,44 @@ export default function Matchmaker({
             </div>
           ) : (
             groupPosts.map((post) => {
-              const mobile = String(post.contactMobile || '').replace(/\D/g, '');
-              const hasPhone = !post.phoneLocked && mobile.length === 10;
+              const mobile = !post.phoneLocked ? cleanIndianMobile(post.contactMobile) : null;
+              const waUrl = mobile
+                ? buildWhatsAppTransferUrl(
+                    {
+                      name: post.senderName,
+                      division: post.division,
+                      zone: post.zone,
+                      post: post.post,
+                      gradePay: post.gradePay,
+                      contactMobile: mobile,
+                      wantedDivisions: post.wantedDivisions,
+                      wantedZones: post.wantedZones,
+                    },
+                    {
+                      name: user.name,
+                      division: transferRequest?.division,
+                      zone: transferRequest?.zone,
+                      post: transferRequest?.post,
+                      gradePay: transferRequest?.gradePay,
+                    }
+                  )
+                : null;
+              const postCardData: TransferCardData = {
+                id: String(post._id),
+                listingType: 'pool',
+                badgeLabel: 'Active',
+                name: post.senderName || 'Railway Employee',
+                zone: post.zone,
+                division: post.division,
+                station: post.station || 'Unspecified',
+                department: post.department,
+                post: post.post || 'Unspecified',
+                gradePay: String(post.gradePay),
+                category: post.category || 'UR',
+                wantedZones: post.wantedZones || [],
+                wantedDivisions: post.wantedDivisions || [],
+                contactMobile: mobile || undefined,
+              };
               return (
                 <div
                   key={post._id}
@@ -442,14 +514,44 @@ export default function Matchmaker({
                       </div>
                     )}
                   </div>
-                  <div className="flex gap-2 shrink-0">
-                    {hasPhone ? (
-                      <a
-                        href={`tel:+91${mobile}`}
-                        className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs flex items-center gap-1.5"
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {onDraftAnnexure && (
+                      <button
+                        type="button"
+                        onClick={() => onDraftAnnexure(postCardData)}
+                        className="px-2.5 py-2 rounded-xl border border-orange-200 dark:border-orange-800 text-[#C85A26] hover:bg-orange-50 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                        title="Draft Joint Annexure-A PDF"
                       >
-                        <Phone size={13} /> Call {mobile}
-                      </a>
+                        <FileCheck2 size={13} /> PDF
+                      </button>
+                    )}
+                    {mobile ? (
+                      <>
+                        <a
+                          href={`tel:+91${mobile}`}
+                          className="px-3.5 py-2 bg-[#0D6B5E] hover:bg-[#0A574D] text-white rounded-xl font-bold text-xs font-mono flex items-center gap-1.5"
+                        >
+                          <Phone size={13} /> {mobile}
+                        </a>
+                        {waUrl && (
+                          <a
+                            href={waUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs flex items-center gap-1"
+                          >
+                            <MessageCircle size={13} /> WhatsApp
+                          </a>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => copyTextWithToast(mobile, 'Mobile number')}
+                          className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 cursor-pointer"
+                          title="Copy mobile number"
+                        >
+                          <Copy size={13} />
+                        </button>
+                      </>
                     ) : (
                       <span className="text-xs font-semibold text-slate-400">
                         <Send size={12} className="inline mr-1" /> Contact N/A
@@ -480,16 +582,20 @@ export default function Matchmaker({
 
 const MatchCard: React.FC<{
   match: MatchCycle;
+  currentUserHrmsId: string;
+  viewerInfo: { name?: string; division?: string; zone?: string; post?: string; gradePay?: string };
   defaultShowMap?: boolean;
   isSaved: boolean;
   isConnected: boolean;
   onBookmark: (m: MatchCycle) => void;
   onConnect: (m: MatchCycle) => void;
   onViewRules: (m: MatchCycle) => void;
-}> = ({ match, defaultShowMap = false, isSaved, isConnected, onBookmark, onConnect, onViewRules }) => {
+  onDraftAnnexure?: (item: TransferCardData) => void;
+}> = ({ match, currentUserHrmsId, viewerInfo, defaultShowMap = false, isSaved, isConnected, onBookmark, onConnect, onViewRules, onDraftAnnexure }) => {
   const [showMap, setShowMap] = useState(defaultShowMap);
   const is3Way = match.type === '3-way';
   const is4Way = match.type === '4-way';
+  const hrmsPartnersCount = match.cycle.filter((e) => e.hrmsId !== currentUserHrmsId && e.listingType !== 'pool').length;
 
   return (
     <div className="bg-white dark:bg-slate-900 p-6 sm:p-8 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm hover:shadow-lg transition-all relative overflow-hidden">
@@ -547,41 +653,130 @@ const MatchCard: React.FC<{
       </div>
 
       <div className="flex flex-col gap-4">
-        {match.cycle.map((emp, idx) => (
-          <div key={emp.id} className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
-            <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center font-black text-slate-700 dark:text-slate-200 shrink-0">
-              {idx + 1}
-            </div>
-            <div className="flex-1 w-full bg-slate-50 dark:bg-slate-800/60 rounded-2xl p-4 border border-slate-200/70 dark:border-slate-700 flex flex-col md:flex-row justify-between gap-3">
-              <div className="min-w-0">
-                <div className="font-extrabold text-slate-800 dark:text-white flex items-center gap-1.5">
-                  <span className="truncate">{emp.name}</span>
-                  {emp.isVerified && <CheckCircle2 size={15} className="text-emerald-500 shrink-0" />}
+        {match.cycle.map((emp, idx) => {
+          const isSelf = emp.hrmsId === currentUserHrmsId;
+          const isPool = emp.listingType === 'pool';
+          const mob = !isSelf ? cleanIndianMobile(emp.contactMobile) : null;
+          const waUrl = mob
+            ? buildWhatsAppTransferUrl(
+                {
+                  name: emp.name,
+                  division: emp.division,
+                  zone: emp.zone,
+                  post: emp.post,
+                  gradePay: emp.gradePay,
+                  contactMobile: mob,
+                  wantedDivisions: emp.wantedDivisions,
+                  wantedZones: emp.wantedZones,
+                },
+                viewerInfo
+              )
+            : null;
+          const nodeCardData: TransferCardData = {
+            id: String(emp.id).replace(/^(pool|reg)-/, ''),
+            listingType: isPool ? 'pool' : 'hrms',
+            badgeLabel: emp.isVerified ? 'Verified' : 'Active',
+            name: emp.name,
+            hrmsId: emp.hrmsId,
+            zone: emp.zone,
+            division: emp.division,
+            station: emp.station || 'Unspecified',
+            department: emp.department,
+            post: emp.post || 'Unspecified',
+            gradePay: String(emp.gradePay),
+            category: emp.category || 'UR',
+            wantedZones: emp.wantedZones || [],
+            wantedDivisions: emp.wantedDivisions || [],
+            contactMobile: mob || undefined,
+          };
+          return (
+            <div key={emp.id} className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
+              <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center font-black text-slate-700 dark:text-slate-200 shrink-0">
+                {idx + 1}
+              </div>
+              <div className="flex-1 w-full bg-slate-50 dark:bg-slate-800/60 rounded-2xl p-4 border border-slate-200/70 dark:border-slate-700 flex flex-col md:flex-row justify-between gap-3">
+                <div className="min-w-0 space-y-1.5">
+                  <div className="font-extrabold text-slate-800 dark:text-white flex items-center gap-1.5 flex-wrap">
+                    <span className="truncate">{emp.name}</span>
+                    {emp.isVerified && <CheckCircle2 size={15} className="text-emerald-500 shrink-0" />}
+                    {isSelf ? (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#0A2E2E] text-white">You</span>
+                    ) : isPool ? (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                        Directory Listing
+                      </span>
+                    ) : (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                        Verified HRMS
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    <span className="text-slate-800 dark:text-slate-200">{emp.hrmsId}</span> • {emp.post && emp.post !== 'Unspecified' ? `${emp.post} • ` : ''}{emp.department} • GP ₹{emp.gradePay} • {emp.category}
+                  </div>
+                  {!isSelf && (mob || onDraftAnnexure) && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      {mob && (
+                        <>
+                          <a
+                            href={`tel:+91${mob}`}
+                            className="px-2.5 py-1 rounded-lg bg-[#0D6B5E] hover:bg-[#0A574D] text-white text-[11px] font-bold font-mono inline-flex items-center gap-1"
+                          >
+                            <Phone size={11} /> {mob}
+                          </a>
+                          {waUrl && (
+                            <a
+                              href={waUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1"
+                            >
+                              <MessageCircle size={11} /> WhatsApp
+                            </a>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => copyTextWithToast(mob, 'Mobile number')}
+                            className="px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                            title="Copy mobile number"
+                          >
+                            <Copy size={11} />
+                          </button>
+                        </>
+                      )}
+                      {onDraftAnnexure && (
+                        <button
+                          type="button"
+                          onClick={() => onDraftAnnexure(nodeCardData)}
+                          className="px-2.5 py-1 rounded-lg border border-orange-200 dark:border-orange-800 text-[#C85A26] hover:bg-orange-50 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <FileCheck2 size={11} /> PDF
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
-                <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 mt-1">
-                  <span className="text-slate-800 dark:text-slate-200">{emp.hrmsId}</span> • {emp.department} • GP ₹{emp.gradePay} • {emp.category}
+                <div className="flex items-center gap-3 text-xs font-medium bg-white dark:bg-slate-900 px-3 py-2 rounded-xl border border-slate-100 dark:border-slate-700 min-w-0 md:min-w-[260px] self-start md:self-center">
+                  <div className="flex-1 min-w-0">
+                    <div className="text-[10px] uppercase font-black text-slate-400">From</div>
+                    <div className="font-bold text-slate-800 dark:text-white truncate">{emp.zone}</div>
+                    <div className="text-slate-500 truncate">{emp.division}</div>
+                  </div>
+                  <ArrowRight className="text-slate-300 shrink-0" size={14} />
+                  <div className="flex-1 text-right min-w-0">
+                    <div className="text-[10px] uppercase font-black text-blue-500">To</div>
+                    <div className="font-bold text-blue-700 dark:text-blue-400 truncate">
+                      {match.cycle[(idx + 1) % match.cycle.length].zone}
+                    </div>
+                    <div className="text-blue-500/70 truncate">
+                      {match.cycle[(idx + 1) % match.cycle.length].division}
+                    </div>
+                  </div>
                 </div>
               </div>
-              <div className="flex items-center gap-3 text-xs font-medium bg-white dark:bg-slate-900 px-3 py-2 rounded-xl border border-slate-100 dark:border-slate-700 min-w-0 md:min-w-[260px]">
-                <div className="flex-1 min-w-0">
-                  <div className="text-[10px] uppercase font-black text-slate-400">From</div>
-                  <div className="font-bold text-slate-800 dark:text-white truncate">{emp.zone}</div>
-                  <div className="text-slate-500 truncate">{emp.division}</div>
-                </div>
-                <ArrowRight className="text-slate-300 shrink-0" size={14} />
-                <div className="flex-1 text-right min-w-0">
-                  <div className="text-[10px] uppercase font-black text-blue-500">To</div>
-                  <div className="font-bold text-blue-700 dark:text-blue-400 truncate">
-                    {match.cycle[(idx + 1) % match.cycle.length].zone}
-                  </div>
-                  <div className="text-blue-500/70 truncate">
-                    {match.cycle[(idx + 1) % match.cycle.length].division}
-                  </div>
-                </div>
-              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       {match.summary && (
@@ -616,7 +811,13 @@ const MatchCard: React.FC<{
           }`}
         >
           <MessageSquare size={16} />{' '}
-          {isConnected ? 'Requests Sent' : match.cycle.length > 2 ? `Connect All (${match.cycle.length - 1})` : 'Request Connection'}
+          {isConnected
+            ? 'Requests Sent'
+            : hrmsPartnersCount === 0
+              ? 'Use Direct Call / WhatsApp Above'
+              : hrmsPartnersCount > 1
+                ? `Connect HRMS (${hrmsPartnersCount})`
+                : 'Request HRMS Connection'}
         </button>
         <button
           type="button"
