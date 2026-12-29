@@ -378,9 +378,11 @@ export default function BulkChatImporter({ onImported }: { onImported?: () => vo
             }
             seenHashes.add(p.contentHash);
             if (p.dedupKey) seenDedupKeys.add(p.dedupKey);
+            const normalizedZone = !p.zone || p.zone === 'Unspecified' ? 'None' : p.zone;
             allRows.push({
               ...p,
-              selected: p.zone !== 'Unspecified' || (p.wantedZones || []).length > 0,
+              zone: normalizedZone,
+              selected: true,
             });
           }
           setProgress({ current: chunkIdx, total: totalChunks });
@@ -437,9 +439,11 @@ export default function BulkChatImporter({ onImported }: { onImported?: () => vo
             }
             seenHashes.add(p.contentHash);
             if (p.dedupKey) seenDedupKeys.add(p.dedupKey);
+            const normalizedZone = !p.zone || p.zone === 'Unspecified' ? 'None' : p.zone;
             allRows.push({
               ...p,
-              selected: p.zone !== 'Unspecified' || (p.wantedZones || []).length > 0,
+              zone: normalizedZone,
+              selected: true,
             });
           }
           setProgress({ current: chunkIdx, total: textChunks.length });
@@ -541,11 +545,14 @@ export default function BulkChatImporter({ onImported }: { onImported?: () => vo
   const handleBulkImport = async () => {
     if (!parsedRows) return;
     const selected = parsedRows
-      .filter((r) => r.selected && r.zone && r.zone !== 'Unspecified')
-      .map(({ selected: _sel, warnings: _w, ...rest }) => rest);
+      .filter((r) => r.selected)
+      .map(({ selected: _sel, warnings: _w, ...rest }) => ({
+        ...rest,
+        zone: !rest.zone || rest.zone === 'Unspecified' ? 'None' : rest.zone,
+      }));
 
     if (selected.length === 0) {
-      setError('Select at least one row with a valid Current Zone before importing.');
+      setError('Select at least one row before importing.');
       return;
     }
 
@@ -592,10 +599,10 @@ export default function BulkChatImporter({ onImported }: { onImported?: () => vo
     }
   };
 
-  const selectedCount = parsedRows?.filter((r) => r.selected && r.zone !== 'Unspecified').length || 0;
-  const newCount = parsedRows?.filter((r) => !r.isExisting && r.zone !== 'Unspecified').length || 0;
+  const selectedCount = parsedRows?.filter((r) => r.selected).length || 0;
+  const newCount = parsedRows?.filter((r) => !r.isExisting).length || 0;
   const existingCount = parsedRows?.filter((r) => r.isExisting).length || 0;
-  const readyCount = parsedRows?.filter((r) => !r.isExisting && r.zone !== 'Unspecified').length || 0;
+  const readyCount = parsedRows?.filter((r) => !r.isExisting).length || 0;
   const highConfCount = parsedRows?.filter((r) => r.confidence >= 75).length || 0;
   const sizeLabel = loadedFileMeta
     ? loadedFileMeta.sizeBytes >= 1024 * 1024
@@ -953,13 +960,15 @@ export default function BulkChatImporter({ onImported }: { onImported?: () => vo
                     </td>
                     <td className="p-2.5 align-top min-w-[155px]">
                       <select
-                        value={row.zone}
+                        value={row.zone === 'Unspecified' ? 'None' : row.zone}
                         onChange={(e) => updateRowByHash(row.contentHash, { zone: e.target.value })}
                         className={`w-full px-2 py-1 rounded-lg border text-[11px] font-semibold bg-white dark:bg-slate-800 ${
-                          row.zone === 'Unspecified' ? 'border-rose-300 text-rose-600' : 'border-slate-200 dark:border-slate-700'
+                          !row.zone || row.zone === 'None' || row.zone === 'Unspecified'
+                            ? 'border-amber-300 text-amber-700 dark:border-amber-700 dark:text-amber-300'
+                            : 'border-slate-200 dark:border-slate-700'
                         }`}
                       >
-                        <option value="Unspecified">Select Zone</option>
+                        <option value="None">None</option>
                         {RAILWAY_ZONES.map((z) => (
                           <option key={z.code} value={z.name}>
                             {z.name} ({z.code})

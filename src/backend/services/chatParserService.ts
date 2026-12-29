@@ -432,7 +432,7 @@ function splitCurrentAndWanted(text: string): { currentPart: string; wantedPart:
 
   // Fallback 2: inline "wanted / want / need / required / chahiye" (O(N), zero backtracking)
   const mWant = INLINE_WANT_SEP_RE.exec(text);
-  if (mWant && mWant.index > 0) {
+  if (mWant && mWant.index >= 0) {
     const afterWant = text.slice(mWant.index + mWant[0].length);
     // Handle phrases like "Mutual needed from Bhavnagar to Jaipur" or "Want transfer from Kota to Ajmer"
     const mFromAfter = /\bfrom\b\s+/i.exec(afterWant);
@@ -752,7 +752,7 @@ export function parseChatDump(input: {
     if (contactMobile) confidence += 10;
     else warnings.push('No 10-digit mobile found');
 
-    const finalZone = zone || 'Unspecified';
+    const finalZone = zone || 'None';
     const rawSnippet = text.slice(0, 1950);
 
     const hash = computeContentHash({

@@ -112,7 +112,12 @@ export const bulkImportItemSchema = z.object({
   hrmsId: z.string().trim().max(20).optional(),
   name: z.string().trim().min(1).max(80).default('Imported User'),
   mobile: z.string().trim().max(15).optional(),
-  zone: z.string().trim().min(1).max(60),
+  zone: z
+    .string()
+    .trim()
+    .max(60)
+    .optional()
+    .transform((v) => (!v || v.toLowerCase() === 'unspecified' ? 'None' : v)),
   division: z.string().trim().max(60).optional().default('Unspecified'),
   station: z.string().trim().max(60).optional().default('Unspecified'),
   department: z.string().trim().min(1).max(60),
@@ -136,7 +141,12 @@ export const communityPostItemSchema = z.object({
   senderName: z.string().trim().min(1).max(80).default('Group Member'),
   contactMobile: z.string().trim().max(15).optional().or(z.literal('')),
   hrmsId: z.string().trim().max(12).optional().or(z.literal('')),
-  zone: z.string().trim().min(1).max(60),
+  zone: z
+    .string()
+    .trim()
+    .max(60)
+    .optional()
+    .transform((v) => (!v || v.toLowerCase() === 'unspecified' ? 'None' : v)),
   division: z.string().trim().max(60).optional().default('Unspecified'),
   station: z.string().trim().max(60).optional().default('Unspecified'),
   department: z.string().trim().min(1).max(60),

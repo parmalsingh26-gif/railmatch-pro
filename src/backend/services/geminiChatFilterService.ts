@@ -43,7 +43,7 @@ function normalizeZoneName(raw?: string, fallbackDiv?: string): string {
     const divInfo = findZoneByDivision(fallbackDiv) || DIVISION_TO_ZONE[fallbackDiv.toLowerCase()];
     if (divInfo?.zone) return divInfo.zone;
   }
-  return s || 'Unspecified';
+  return s || 'None';
 }
 
 function normalizeDivisionName(raw?: string): string {
@@ -114,7 +114,7 @@ export function normalizeGeminiTransferItem(
   if (Array.isArray(item.wantedZones)) {
     for (const wz of item.wantedZones) {
       const nz = normalizeZoneName(String(wz || ''));
-      if (nz && nz !== 'Unspecified') wantedZoneSet.add(nz);
+      if (nz && nz !== 'None' && nz !== 'Unspecified') wantedZoneSet.add(nz);
     }
   }
   for (const wd of wantedDivisions) {
@@ -124,7 +124,7 @@ export function normalizeGeminiTransferItem(
   const wantedZones = Array.from(wantedZoneSet);
 
   // Must have at least a current zone OR a wanted zone to be a valid transfer post
-  if (zone === 'Unspecified' && wantedZones.length === 0) return null;
+  if ((zone === 'None' || zone === 'Unspecified') && wantedZones.length === 0) return null;
 
   const postResolved = resolvePostAndDepartment(`${String(item.post || '')} ${candidate.text}`);
   const department = normalizeDepartment(
@@ -205,7 +205,7 @@ export function normalizeGeminiTransferItem(
     wantedDivisions,
     wantedStations,
     rawMessage,
-    confidence: zone !== 'Unspecified' && wantedZones.length > 0 ? 86 : 72,
+    confidence: zone !== 'None' && zone !== 'Unspecified' && wantedZones.length > 0 ? 86 : 72,
     postedAt,
     warnings: [],
   };

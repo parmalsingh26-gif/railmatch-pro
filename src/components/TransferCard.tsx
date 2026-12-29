@@ -47,10 +47,14 @@ export interface TransferCardData {
 }
 
 function getZoneCode(zoneName: string): string {
+  const clean = (zoneName || '').trim();
+  if (!clean || clean.toLowerCase() === 'none' || clean.toLowerCase() === 'unspecified') {
+    return 'NONE';
+  }
   const found = RAILWAY_ZONES.find(
-    (z) => z.name.toLowerCase() === (zoneName || '').toLowerCase()
+    (z) => z.name.toLowerCase() === clean.toLowerCase()
   );
-  return found ? found.code : (zoneName || 'IR').slice(0, 4).toUpperCase();
+  return found ? found.code : clean.slice(0, 4).toUpperCase();
 }
 
 const CITY_CODE_MAP: Record<string, string> = {
@@ -91,14 +95,14 @@ const CITY_CODE_MAP: Record<string, string> = {
 
 function getStationCode(station?: string, division?: string, zone?: string): string {
   const cleanStation = (station || '').trim();
-  if (cleanStation && cleanStation.toLowerCase() !== 'unspecified') {
+  if (cleanStation && !['unspecified', 'none'].includes(cleanStation.toLowerCase())) {
     if (cleanStation.length <= 5 && /^[A-Za-z]+$/.test(cleanStation)) {
       return cleanStation.toUpperCase();
     }
     return cleanStation.slice(0, 4).toUpperCase();
   }
   const cleanDiv = (division || '').trim();
-  if (cleanDiv && cleanDiv.toLowerCase() !== 'unspecified') {
+  if (cleanDiv && !['unspecified', 'none'].includes(cleanDiv.toLowerCase())) {
     const key = cleanDiv.toLowerCase();
     for (const [city, code] of Object.entries(CITY_CODE_MAP)) {
       if (key.includes(city)) return code;

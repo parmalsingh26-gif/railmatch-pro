@@ -239,13 +239,17 @@ router.post('/import', importLimiter, authenticateJWT, requireAdmin, requireDb, 
       const validMobile = /^[6-9]\d{9}$/.test(cleanMobile) ? cleanMobile : undefined;
       const cleanHrms = p.hrmsId ? p.hrmsId.toUpperCase().slice(0, 12) : undefined;
       const div = p.division?.trim() || 'Unspecified';
+      const cleanZone =
+        !p.zone?.trim() || p.zone.trim().toLowerCase() === 'unspecified'
+          ? 'None'
+          : p.zone.trim();
       const contentHash =
         p.contentHash && p.contentHash.length >= 16
           ? p.contentHash
           : computeContentHash({
               contactMobile: validMobile,
               senderName: p.senderName,
-              zone: p.zone,
+              zone: cleanZone,
               department: normDept,
               gradePay: p.gradePay,
               wantedZones: p.wantedZones,
@@ -258,7 +262,7 @@ router.post('/import', importLimiter, authenticateJWT, requireAdmin, requireDb, 
               hrmsId: cleanHrms,
               contactMobile: validMobile,
               senderName: p.senderName,
-              zone: p.zone,
+              zone: cleanZone,
               division: div,
               department: normDept,
               gradePay: p.gradePay,
@@ -268,7 +272,7 @@ router.post('/import', importLimiter, authenticateJWT, requireAdmin, requireDb, 
       const parsedDate = p.postedAt ? new Date(p.postedAt) : now;
       const postedAt = Number.isNaN(parsedDate.getTime()) ? now : parsedDate;
 
-      return { p, normDept, validMobile, cleanHrms, div, contentHash, dedupKey, postedAt };
+      return { p, cleanZone, normDept, validMobile, cleanHrms, div, contentHash, dedupKey, postedAt };
     });
 
     // Single indexed query to identify both exact and semantic duplicates already in DB
@@ -324,7 +328,7 @@ router.post('/import', importLimiter, authenticateJWT, requireAdmin, requireDb, 
               senderName: n.p.senderName.trim(),
               contactMobile: n.validMobile,
               hrmsId: n.cleanHrms,
-              zone: n.p.zone.trim(),
+              zone: n.cleanZone,
               division: n.div,
               station: (n.p.station?.trim() || 'Unspecified').toUpperCase(),
               department: n.normDept,
