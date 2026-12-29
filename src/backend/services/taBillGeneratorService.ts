@@ -172,12 +172,20 @@ export function normalizeContingencyRows(raw: any[]): ContingencyRow[] {
 
   return raw.map((r: any) => {
     let particulars = r?.particulars;
+    const modeStr = String(r?.mode || '').trim();
+    const fromStr = String(r?.from || '').trim();
+    const toStr = String(r?.to || '').trim();
+    const samePlace = fromStr && toStr && fromStr.toLowerCase() === toStr.toLowerCase();
+    const modeIsFixedOffice = inferContingencyCategory({ category: r?.category, particulars: modeStr || particulars }) === 'fixed_office';
+
     if (!particulars || String(particulars).trim() === '') {
       const parts: string[] = [];
-      if (r?.mode) parts.push(String(r.mode));
-      if (r?.from && r?.to) parts.push(`from ${r.from} to ${r.to}`);
-      else if (r?.from) parts.push(`from ${r.from}`);
-      else if (r?.to) parts.push(`to ${r.to}`);
+      if (modeStr) parts.push(modeStr);
+      if (!modeIsFixedOffice && !samePlace) {
+        if (fromStr && toStr && fromStr !== '-' && toStr !== '-') parts.push(`from ${fromStr} to ${toStr}`);
+        else if (fromStr && fromStr !== '-') parts.push(`from ${fromStr}`);
+        else if (toStr && toStr !== '-') parts.push(`to ${toStr}`);
+      }
       particulars = parts.join(' ') || '-';
     } else {
       particulars = stripMunicipal(String(particulars));
@@ -189,6 +197,8 @@ export function normalizeContingencyRows(raw: any[]): ContingencyRow[] {
       if (secondUnwrapped.toLowerCase() === first.toLowerCase() && first.length > 4) {
         particulars = first;
       }
+      // Strip redundant "from X to X" on fixed-office or identical-place descriptions
+      particulars = particulars.replace(/\s+from\s+([^,]+?)\s+to\s+\1\b/gi, '').trim();
     }
     const rawAmount =
       typeof r?.amount === 'number'
@@ -903,8 +913,9 @@ export function buildWesternRailwayExcelBuffer(params: ExcelBuildParams): Promis
     }
   }
 
+  const payLevelClean = String(payLevel || '').replace(/^level\s*[-]?\s*/i, '').trim() || String(payLevel || '');
   ws.mergeCells('A8:J8');
-  ws.getCell('A8').value = `claimed. Design: ${designation} Pay: ${basicPay} Level-${payLevel} of 7th CPC D.O.A.: ${doa}`;
+  ws.getCell('A8').value = `claimed. Design: ${designation} Pay: ${basicPay} Level-${payLevelClean} of 7th CPC D.O.A.: ${doa}`;
   setFont(ws.getCell('A8'));
   ws.getCell('A8').alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
   ws.getRow(8).height = 26;
@@ -1490,6 +1501,7 @@ USER PROFILE:
 - Auto-rickshaw / scooter / bike → ₹15/km (or actual flat fare if stated)
 - Car / taxi → ₹30/km (or actual flat fare if stated)
 - Fixed-price office expenses (printing, stationery, postage, photocopy): leave kms="" and rate="" (direct amount only).
+- Extract EVERY contingency expense listed INCLUDING duplicate receipts and receiptNo — NEVER silently drop a duplicate receipt (our validator flags duplicates transparently for review).
 - Separate train/flight journeys into ta_bill and local conveyance (auto/bus/taxi/receipts) / fixed office expenses into contingency_bill.`;
 }
 
@@ -1552,6 +1564,7 @@ export async function extractTaAndContingencyWithAI(params: {
             to: { type: Type.STRING },
             kms: { type: Type.STRING },
             rate: { type: Type.STRING },
+            receiptNo: { type: Type.STRING, description: 'Receipt or bill number if stated (keep empty string if not given)' },
             amount: { type: Type.NUMBER },
             remarks: { type: Type.STRING },
           },

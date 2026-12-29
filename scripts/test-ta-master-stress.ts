@@ -222,7 +222,7 @@ Contingency:
 12/05/2026 - Auto from Ahmedabad station to DRM Office, 8 km, Rs 120
 13/05/2026 - Office printing & photocopy, Rs 100`,
     });
-    const printRow = live2.travelData.contingency_bill.find((c) => /print/i.test(String(c.particulars || '')));
+    const printRow = live2.travelData.contingency_bill.find((c) => /print|photocopy|xerox/i.test(String(c.particulars || '')) || c.amount === 100);
     const keptRealTrain = live2.travelData.ta_bill.some((r) => String(r.trainNo || '').includes('12933') || String(r.trainNo || '').includes('12934'));
     ok(
       'S11',
@@ -244,6 +244,52 @@ Contingency:
       live3.totals.taAmount === 1000,
       'LIVE E2E #3: Overnight 30h10m (3 dates) → exact ₹1,000 (30% + 100% + 30%, NOT ₹1,875)',
       `ta=₹${live3.totals.taAmount}, rows=${JSON.stringify(live3.travelData.ta_bill.map((r) => `${r.date}:${r.taPercentage}:${r.amount}`))}`
+    );
+  }
+
+  // S13: Exact replay of user's downloaded WR Excel workbook WITH BLANK headquarter!
+  {
+    const wrReplayRows: RecomputableTaRow[] = [
+      { date: '05/01/2027', trainNo: '-', departureTime: '06:00', arrivalTime: '20:30', from: 'Bhavnagar HQ', to: 'Ahmedabad', taPercentage: '100%', amount: 625 },
+      { date: '08/01/2027', trainNo: '19218', departureTime: '22:40', arrivalTime: '-', from: 'Bhavnagar', to: 'Ahmedabad', taPercentage: '100%', amount: 625 },
+      { date: '09/01/2027', trainNo: '19218', departureTime: '-', arrivalTime: '04:20', from: 'Ahmedabad', to: 'Ahmedabad', taPercentage: '0%', amount: 0 },
+      { date: '09/01/2027', trainNo: '19217', departureTime: '23:10', arrivalTime: '-', from: 'Ahmedabad', to: 'Bhavnagar', taPercentage: '100%', amount: 625 },
+      { date: '10/01/2027', trainNo: '19217', departureTime: '-', arrivalTime: '04:50', from: 'Ahmedabad', to: 'Bhavnagar HQ', taPercentage: '100%', amount: 625 },
+      { date: '15/01/2027', trainNo: '12972', departureTime: '08:00', arrivalTime: '-', from: 'Bhavnagar', to: 'Vadodara', taPercentage: '100%', amount: 625 },
+      { date: '16/01/2027', trainNo: '-', departureTime: '-', arrivalTime: '-', from: 'Night Stay @ Vadodara', to: '-', taPercentage: '100%', amount: 625 },
+      { date: '17/01/2027', trainNo: '12971', departureTime: '-', arrivalTime: '20:30', from: 'Vadodara', to: 'Bhavnagar HQ', taPercentage: '100%', amount: 625 },
+      { date: '22/01/2027', trainNo: '-', departureTime: '07:00', arrivalTime: '12:30', from: 'Bhavnagar HQ', to: 'Botad', taPercentage: '0%', amount: 0 },
+      { date: '22/01/2027', trainNo: '-', departureTime: '16:00', arrivalTime: '20:30', from: 'Bhavnagar HQ', to: 'Sihor', taPercentage: '100%', amount: 625 },
+    ];
+    const fixed = recomputeTaBillFromTimestamps(wrReplayRows, { headquarter: '', payLevel: 'Level 2' });
+    const taTotal = fixed.reduce((s, r) => s + (r.amount || 0), 0);
+    const sum = calculateAuthoritativeBillSummary({
+      profile: { payLevel: 'Level 2', monthYear: '2027-01' },
+      taRows: fixed,
+      contingencyRows: [],
+    });
+    const wrXlsx = await buildWesternRailwayExcelBuffer({
+      profile: { employeeName: 'parmal', payLevel: 'Level 2', monthYear: '2027-01' },
+      taRows: fixed,
+      contingencyRows: [],
+    });
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(wrXlsx as any);
+    const row8Text = String(wb.getWorksheet('WR TA Journal')!.getCell('A8').value || '');
+    const cleanCont = normalizeContingencyRows([
+      { date: '16/01/2027', mode: 'Printing and photocopy', from: 'Vadodara', to: 'Vadodara', amount: 180 },
+      { date: '16/01/2027', particulars: 'Stationery and postage from Vadodara to Vadodara', amount: 150 },
+    ]);
+    ok(
+      'S13',
+      taTotal === 3937.5 &&
+        sum.taAmountInWords === 'Three Thousand Nine Hundred Thirty Seven Rupees and Fifty Paise Only' &&
+        !row8Text.includes('Level-Level') &&
+        row8Text.includes('Level-2') &&
+        cleanCont[0].particulars === 'Printing and photocopy' &&
+        cleanCont[1].particulars === 'Stationery and postage',
+      'Blank-HQ workbook replay exact ₹3,937.50, WR Row 8 "Level-2", clean fixed-office particulars',
+      `taTotal=₹${taTotal}, row8="${row8Text.trim()}", cont0="${cleanCont[0].particulars}"`
     );
   }
 

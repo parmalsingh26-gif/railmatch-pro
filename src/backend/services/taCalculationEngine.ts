@@ -1835,7 +1835,17 @@ export function recomputeTaBillFromTimestamps<T extends RecomputableTaRow>(
 ): T[] {
   if (!Array.isArray(rawRows) || rawRows.length === 0) return [];
 
-  const hqNorm = normStation(profile?.headquarter);
+  const normalizeHqStation = (s?: string): string => {
+    const raw = normStation(s);
+    if (!raw || raw === '-') return '';
+    const cleaned = raw
+      .replace(/\b(?:hq|head\s*quarters?|headquarters|railway|workshop|jn|junction|station|stn)\b/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return cleaned || raw;
+  };
+
+  let hqBase = normalizeHqStation(profile?.headquarter);
   const srcCompact = options?.sourceText ? options.sourceText.toLowerCase().replace(/\s+/g, '') : '';
   const dummyTrainRe = /^(?:EX-\d+|12345|12346|00000|11111|99999|T\d+|TRAIN\d*)$/i;
 
@@ -1970,7 +1980,22 @@ export function recomputeTaBillFromTimestamps<T extends RecomputableTaRow>(
   // Sort chronologically so trip splitting is deterministic
   timed.sort((a, b) => a.depMin - b.depMin);
 
-  // Split into independent trips whenever the employee returns to HQ and later departs from HQ
+  // If profile.headquarter was blank, auto-infer HQ from explicit "HQ/Headquarter" label or first departure station
+  if (!hqBase) {
+    const explicitHqRow = timed.find(
+      (t) => /\b(?:hq|head\s*quarters?)\b/i.test(String(t.row.from || '')) || /\b(?:hq|head\s*quarters?)\b/i.test(String(t.row.to || ''))
+    );
+    if (explicitHqRow) {
+      const candidate = /\b(?:hq|head\s*quarters?)\b/i.test(String(explicitHqRow.row.from || ''))
+        ? explicitHqRow.row.from
+        : explicitHqRow.row.to;
+      hqBase = normalizeHqStation(candidate);
+    } else {
+      hqBase = normalizeHqStation(timed[0].row.from);
+    }
+  }
+
+  // Split into independent trips whenever the employee returns to HQ OR starts a fresh departure from HQ
   const trips: TimedRow[][] = [];
   let curTrip: TimedRow[] = [];
   for (let i = 0; i < timed.length; i++) {
@@ -1980,9 +2005,9 @@ export function recomputeTaBillFromTimestamps<T extends RecomputableTaRow>(
       continue;
     }
     const prev = curTrip[curTrip.length - 1];
-    const prevToHq = hqNorm ? normStation(prev.row.to) === hqNorm : false;
-    const curFromHq = hqNorm ? normStation(t.row.from) === hqNorm : false;
-    if (prevToHq && curFromHq && !t.isSplitEnd) {
+    const prevToHq = Boolean(hqBase && normalizeHqStation(prev.row.to) === hqBase);
+    const curFromHq = Boolean(hqBase && normalizeHqStation(t.row.from) === hqBase);
+    if (!t.isSplitEnd && (prevToHq || curFromHq)) {
       trips.push(curTrip);
       curTrip = [t];
     } else {
