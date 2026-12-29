@@ -11,6 +11,7 @@ import { cache } from '../services/cacheService';
 import { ENV } from '../config/env';
 
 const router = express.Router();
+const GEMINI_MODEL = 'gemini-3.5-flash-lite';
 
 const RAILWAY_SYSTEM_PROMPT = `You are a concise, authoritative Indian Railways Mutual Transfer Rule Guide Assistant.
 Cover IREM Vol-I Para 226, RBE circulars (131/2017, 22/2018, 08/2019, 134/2007, 21/2014, 10/2018, 203/2019, 05/2019, 23/2010), bottom seniority, reservation roster protection, medical standards (IRMM Vol-I A1-C2), reversion for promotees without DR qualification, probation, vigilance/D&AR clearance, quarters vacation, and HRMS mutual transfer workflow.
@@ -386,7 +387,7 @@ router.post('/chat', optionalAuth, async (req: AuthRequest, res: Response) => {
 
     const ai = new GoogleGenAI({ apiKey: ENV.GEMINI_API_KEY });
     const chat = ai.chats.create({
-      model: 'gemini-2.5-flash',
+      model: GEMINI_MODEL,
       config: { systemInstruction: RAILWAY_SYSTEM_PROMPT + contextStr },
       history: history.map((m) => ({ role: m.role, parts: [{ text: m.text }] })),
     });
@@ -456,7 +457,7 @@ Details:
 
 Include IREM Vol-I Para 226, RBE 131/2017 & 08/2019 (bottom seniority, no backtracking, no financial liability, voluntary consent). Output only the letter text.`;
 
-    const result = await ai.models.generateContent({ model: 'gemini-2.5-flash', contents: prompt });
+    const result = await ai.models.generateContent({ model: GEMINI_MODEL, contents: prompt });
     return res.json({
       letter: result.text?.trim() || buildTemplateLetter(templateParams),
     });
@@ -490,7 +491,7 @@ Each object fields: name, hrmsId (optional), mobile (optional), zone, division, 
 Chat Text:
 ${rawText}`;
 
-    const response = await ai.models.generateContent({ model: 'gemini-2.5-flash', contents: prompt });
+    const response = await ai.models.generateContent({ model: GEMINI_MODEL, contents: prompt });
     let jsonStr = (response.text || '[]').trim();
     jsonStr = jsonStr.replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
     const parsed = JSON.parse(jsonStr);

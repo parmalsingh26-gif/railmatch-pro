@@ -24,6 +24,8 @@ export interface GeminiFilterResult {
   aiError?: string;
 }
 
+const GEMINI_FILTER_MODELS = ['gemini-3.5-flash-lite', 'gemini-3-flash-preview'] as const;
+
 const VALID_CATEGORIES = new Set<SocialCategory>(['UR', 'OBC', 'SC', 'ST', 'EWS']);
 const VALID_GPS = new Set(['1800', '1900', '2000', '2400', '2800', '4200', '4600', '4800', '5400']);
 
@@ -289,11 +291,22 @@ export async function runGeminiTransferFilter(params: {
   const ai = params.customGenerate ? null : new GoogleGenAI({ apiKey: apiKey! });
   const callModel = async (prompt: string): Promise<string> => {
     if (params.customGenerate) return params.customGenerate(prompt);
-    const response = await withTimeout(
-      ai!.models.generateContent({ model: 'gemini-2.5-flash', contents: prompt }),
-      25_000
-    );
-    return response.text || '';
+    let lastErr: any;
+    for (const model of GEMINI_FILTER_MODELS) {
+      try {
+        const response = await withTimeout(
+          ai!.models.generateContent({ model, contents: prompt }),
+          25_000
+        );
+        return response.text || '';
+      } catch (err: any) {
+        lastErr = err;
+        const msg = String(err?.message || '');
+        const isNotFound = msg.includes('404') || msg.includes('NOT_FOUND') || msg.includes('no longer available');
+        if (!isNotFound) throw err;
+      }
+    }
+    throw lastErr || new Error('No available Gemini model responded');
   };
 
   const rescuedPosts: ParsedCommunityPost[] = [];
