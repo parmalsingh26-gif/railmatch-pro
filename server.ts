@@ -11,6 +11,7 @@ import { compressionMiddleware } from './src/backend/middlewares/compression';
 import { cache } from './src/backend/services/cacheService';
 import { buildSsrSeoPayload } from './src/backend/services/seoSsrService';
 import { ensureEnvAdminUser } from './src/backend/controllers/authController';
+import { runPeriodicAutoMatchSweep } from './src/backend/services/alertService';
 import { getSiteConfig } from './src/backend/models/SiteConfig';
 import {
   SEO_CORRIDORS,
@@ -423,6 +424,11 @@ async function startServer() {
 
   const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`\n🚂 IRMutual (${ENV.NODE_ENV}) running on http://localhost:${PORT}`);
+    // Lightweight periodic Auto-Match Radar sweep (only runs if new data arrived)
+    const sweepTimer = setInterval(() => {
+      runPeriodicAutoMatchSweep().catch(() => {});
+    }, 30 * 60 * 1000);
+    if (typeof sweepTimer.unref === 'function') sweepTimer.unref();
   });
 
   // Graceful shutdown for zero-downtime restarts (Kubernetes / Cloud Run / PM2)

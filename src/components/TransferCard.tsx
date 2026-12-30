@@ -15,7 +15,7 @@ import {
   MessageCircle,
   Copy,
 } from 'lucide-react';
-import { RAILWAY_ZONES } from '../data/railwayMasterData';
+import { PAY_LEVELS, RAILWAY_ZONES } from '../data/railwayMasterData';
 import { SpotlightCard } from './ui/SpotlightCard';
 import { cn } from '../lib/cn';
 import { useUser } from '../context/UserContext';
@@ -55,6 +55,38 @@ function getZoneCode(zoneName: string): string {
     (z) => z.name.toLowerCase() === clean.toLowerCase()
   );
   return found ? found.code : clean.slice(0, 4).toUpperCase();
+}
+
+function getPayLevelLabel(gp: string): string {
+  const found = PAY_LEVELS.find((p) => p.gradePay === String(gp || '').trim());
+  if (!found) return '';
+  return found.level.replace(/Level\s+/i, 'L-');
+}
+
+function buildWantedTargets(wantedDivisions?: string[], wantedZones?: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const d of wantedDivisions || []) {
+    const clean = (d || '').trim();
+    if (!clean || clean.toLowerCase() === 'unspecified' || clean.toLowerCase() === 'none') continue;
+    const k = clean.toLowerCase();
+    if (!seen.has(k)) {
+      seen.add(k);
+      out.push(clean);
+    }
+  }
+  if (out.length === 0) {
+    for (const z of wantedZones || []) {
+      const clean = (z || '').replace(/\s*Railway$/i, '').trim();
+      if (!clean || clean.toLowerCase() === 'unspecified' || clean.toLowerCase() === 'none') continue;
+      const k = clean.toLowerCase();
+      if (!seen.has(k)) {
+        seen.add(k);
+        out.push(clean);
+      }
+    }
+  }
+  return out.length > 0 ? out : ['Open / Any Zone'];
 }
 
 const CITY_CODE_MAP: Record<string, string> = {
@@ -211,6 +243,22 @@ export const TransferCard: React.FC<{
 }) => {
   const { user, transferRequest } = useUser();
   const fromZoneCode = getZoneCode(item.zone);
+  const cleanDiv = (item.division || '').trim();
+  const currentDivLabel =
+    cleanDiv && !['unspecified', 'none'].includes(cleanDiv.toLowerCase())
+      ? cleanDiv
+      : fromZoneCode === 'NONE'
+        ? 'Unspecified'
+        : item.zone.replace(/\s*Railway$/i, '').trim();
+  const cleanStation = (item.station || '').trim();
+  const currentStationLabel =
+    cleanStation &&
+    !['unspecified', 'none'].includes(cleanStation.toLowerCase()) &&
+    cleanStation.toLowerCase() !== cleanDiv.toLowerCase()
+      ? cleanStation
+      : '';
+  const wantedTargets = buildWantedTargets(item.wantedDivisions, item.wantedZones);
+  const payLevelShort = getPayLevelLabel(item.gradePay);
   const fromBigCode = getStationCode(item.station, item.division, item.zone);
   const firstWantedZone = item.wantedZones?.[0] || '';
   const firstWantedDiv = item.wantedDivisions?.[0] || '';
@@ -219,6 +267,9 @@ export const TransferCard: React.FC<{
     firstWantedDiv || firstWantedZone
       ? getStationCode('', firstWantedDiv, firstWantedZone)
       : 'ANY';
+  void fromBigCode;
+  void toBigCode;
+  void toZoneCode;
 
   const cleanMobile =
     isLoggedIn && !item.phoneLocked ? cleanIndianMobile(item.contactMobile) : null;
@@ -347,12 +398,13 @@ export const TransferCard: React.FC<{
             <div className="flex-1 px-5 py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-4 min-w-0">
               <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4 min-w-0 flex-1">
                 <div className="inline-flex items-center gap-2 rounded-xl bg-[#F4EFE6] dark:bg-white/[0.05] border border-[#0A2E2E]/8 dark:border-white/10 px-3 py-2 shrink-0 self-start">
-                  <span className="font-mono text-xs font-extrabold tracking-tight text-[#0A2E2E] dark:text-teal-300">
-                    {fromBigCode}
+                  <span className="text-[11px] font-extrabold tracking-tight text-[#0A2E2E] dark:text-teal-300">
+                    Posted: {currentDivLabel} ({fromZoneCode})
                   </span>
-                  <ArrowRight size={13} style={{ color: strength.arcColor }} />
-                  <span className="font-mono text-xs font-extrabold tracking-tight text-[#0A2E2E] dark:text-teal-300">
-                    {toBigCode}
+                  <ArrowRight size={13} style={{ color: strength.arcColor }} className="shrink-0" />
+                  <span className="text-[11px] font-extrabold tracking-tight text-[#0A2E2E] dark:text-teal-300 max-w-[180px] truncate">
+                    Wants: {wantedTargets.slice(0, 2).join(', ')}
+                    {wantedTargets.length > 2 ? ` +${wantedTargets.length - 2}` : ''}
                   </span>
                 </div>
 
@@ -383,38 +435,27 @@ export const TransferCard: React.FC<{
                         {strength.label}
                       </span>
                     )}
-                    {item.matchReason && (
-                      <span className="text-[10px] font-semibold text-[#5C625F] dark:text-[#98A29E] truncate max-w-[220px]">
-                        {item.matchReason}
-                      </span>
-                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#5C625F] dark:text-[#98A29E]">
-                    <span>
-                      {item.division && item.division !== 'Unspecified'
-                        ? `${item.division} (${fromZoneCode})`
-                        : item.zone}
-                    </span>
-                    <span className="opacity-40">→</span>
-                    <span>
-                      {firstWantedDiv
-                        ? `${firstWantedDiv} (${toZoneCode})`
-                        : firstWantedZone
-                          ? firstWantedZone.replace(/\s*Railway$/i, '')
-                          : 'Open / Any Zone'}
-                    </span>
-                    <span className="opacity-40">•</span>
-                    <span className="font-medium text-[#141C1B]/80 dark:text-slate-300">
+                    <span className="font-semibold text-[#141C1B]/85 dark:text-slate-200">
                       {item.post && item.post !== 'Unspecified' ? item.post : item.department}
                     </span>
                     <span className="opacity-40">•</span>
+                    <span>{item.department}</span>
+                    <span className="opacity-40">•</span>
                     <span className="font-mono font-semibold tabular-nums text-[#0A2E2E] dark:text-teal-300">
                       GP ₹{item.gradePay}
+                      {payLevelShort ? ` (${payLevelShort})` : ''}
                     </span>
                     <span className="opacity-40">•</span>
                     <span className="font-mono font-semibold">{item.category}</span>
                   </div>
+                  {item.matchReason && (
+                    <p className="text-[11px] font-semibold text-[#0D6B5E] dark:text-teal-300 leading-snug">
+                      {item.matchReason}
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -502,72 +543,135 @@ export const TransferCard: React.FC<{
             </div>
           </div>
 
-          {/* Inset Visual Rail-Ticket Route Well */}
+          {/* Clear Plain-Language Route Well: CURRENTLY POSTED → WANTS TO GO */}
           <div className="relative rounded-2xl bg-[#F7F2EA]/85 dark:bg-white/[0.04] border border-[#0A2E2E]/8 dark:border-white/10 px-4 py-3.5">
-            <div className="grid grid-cols-[1fr_minmax(72px,96px)_1fr] items-center gap-2">
+            <div className="grid grid-cols-[1fr_minmax(64px,88px)_1fr] items-start gap-2">
               <div className="min-w-0">
-                <div className="font-mono text-[9px] font-bold uppercase tracking-[0.14em] text-[#5C625F] dark:text-[#98A29E]">
-                  Origin
+                <div className="font-mono text-[9px] font-bold uppercase tracking-[0.12em] text-[#5C625F] dark:text-[#98A29E]">
+                  Currently Posted
                 </div>
-                <div className="font-mono text-xl sm:text-[22px] font-extrabold tracking-tight text-[#0A2E2E] dark:text-[#F4F1EA] leading-tight mt-0.5 truncate">
-                  {fromBigCode}
+                <div className="text-[15px] sm:text-base font-extrabold tracking-tight text-[#0A2E2E] dark:text-[#F4F1EA] leading-snug mt-0.5 break-words">
+                  {currentDivLabel}
                 </div>
-                <div className="text-[11px] font-semibold text-[#141C1B]/85 dark:text-slate-200 truncate">
-                  {item.division && item.division !== 'Unspecified' ? item.division : fromZoneCode}
-                </div>
-                <div className="text-[10px] text-[#5C625F] dark:text-[#98A29E] truncate">
-                  {fromZoneCode} • {item.zone.replace(/\s*Railway$/i, '')}
+                <div className="font-mono text-[10.5px] font-semibold text-[#5C625F] dark:text-[#98A29E] mt-0.5 leading-snug">
+                  {fromZoneCode !== 'NONE' ? `${fromZoneCode} • ${item.zone.replace(/\s*Railway$/i, '').trim()}` : 'Zone Unspecified'}
+                  {currentStationLabel ? ` • ${currentStationLabel}` : ''}
                 </div>
               </div>
 
               {/* Color-Coded Curved SVG Rail Arc */}
-              <div className="flex flex-col items-center justify-center">
+              <div className="flex flex-col items-center justify-center pt-1">
                 <svg
-                  viewBox="0 0 100 36"
-                  className="w-full h-9 overflow-visible"
+                  viewBox="0 0 100 32"
+                  className="w-full h-8 overflow-visible"
                   aria-hidden="true"
                 >
                   <path
-                    d="M6,26 Q50,2 94,26"
+                    d="M6,22 Q50,2 94,22"
                     fill="none"
                     stroke={strength.arcColor}
                     strokeWidth="2"
                     strokeDasharray={strength.level === 'medium' ? '4 4' : undefined}
                     strokeLinecap="round"
-                    opacity="0.72"
+                    opacity="0.78"
                   />
-                  <circle cx="6" cy="26" r="3" fill={strength.arcColor} />
-                  <circle cx="94" cy="26" r="3" fill={strength.arcColor} />
-                  <circle cx="50" cy="14" r="3" fill={strength.arcColor} className="transition-transform duration-300 group-hover:scale-125" />
+                  <circle cx="6" cy="22" r="3" fill={strength.arcColor} />
+                  <circle cx="94" cy="22" r="3" fill={strength.arcColor} />
+                  <circle cx="50" cy="12" r="3" fill={strength.arcColor} className="transition-transform duration-300 group-hover:scale-125" />
                 </svg>
                 <div
-                  className="inline-flex items-center gap-1 text-[9px] font-mono font-bold uppercase tracking-wider -mt-1"
+                  className="inline-flex items-center gap-0.5 text-[9px] font-mono font-bold uppercase tracking-wider -mt-1 whitespace-nowrap"
                   style={{ color: strength.arcColor }}
                 >
-                  <TrainFront size={10} /> Mutual
+                  <TrainFront size={10} /> {item.matchTier === 'exact-swap' ? 'Swap' : 'Wants'}
                 </div>
               </div>
 
               <div className="min-w-0 text-right">
-                <div className="font-mono text-[9px] font-bold uppercase tracking-[0.14em]" style={{ color: strength.arcColor }}>
-                  Target
+                <div className="font-mono text-[9px] font-bold uppercase tracking-[0.12em]" style={{ color: strength.arcColor }}>
+                  Wants to Go
                 </div>
-                <div className="font-mono text-xl sm:text-[22px] font-extrabold tracking-tight text-[#0A2E2E] dark:text-[#F4F1EA] leading-tight mt-0.5 truncate">
-                  {toBigCode}
+                <div className="text-[15px] sm:text-base font-extrabold tracking-tight text-[#0A2E2E] dark:text-[#F4F1EA] leading-snug mt-0.5 break-words">
+                  {wantedTargets[0]}
                 </div>
-                <div className="text-[11px] font-semibold text-[#141C1B]/85 dark:text-slate-200 truncate">
-                  {firstWantedDiv || (firstWantedZone ? toZoneCode : 'Open / Any')}
-                </div>
-                <div className="text-[10px] text-[#5C625F] dark:text-[#98A29E] truncate">
-                  {(item.wantedZones || []).length > 1
-                    ? `${toZoneCode} +${item.wantedZones.length - 1} more`
-                    : firstWantedZone
-                      ? firstWantedZone.replace(/\s*Railway$/i, '')
-                      : 'Flexible Zone'}
-                </div>
+                {wantedTargets.length > 1 ? (
+                  <div className="flex flex-wrap justify-end gap-1 mt-1">
+                    {wantedTargets.slice(1, 3).map((tgt) => (
+                      <span
+                        key={tgt}
+                        className="px-1.5 py-0.5 rounded-md bg-white/90 dark:bg-white/[0.08] border border-[#0A2E2E]/10 dark:border-white/10 text-[10px] font-semibold text-[#141C1B] dark:text-slate-200 leading-none"
+                      >
+                        {tgt}
+                      </span>
+                    ))}
+                    {wantedTargets.length > 3 && (
+                      <span className="px-1.5 py-0.5 rounded-md bg-[#E4F2ED] dark:bg-teal-950/60 text-[10px] font-mono font-bold text-[#0A2E2E] dark:text-teal-300 leading-none">
+                        +{wantedTargets.length - 3} more
+                      </span>
+                    )}
+                  </div>
+                ) : (
+                  <div className="text-[10px] text-[#5C625F] dark:text-[#98A29E] mt-0.5">
+                    {wantedTargets[0] === 'Open / Any Zone' ? 'Flexible destination' : 'Preferred transfer'}
+                  </div>
+                )}
               </div>
             </div>
           </div>
+
+          {/* Structured 4-Field Details Grid */}
+          <div className="grid grid-cols-2 gap-2 text-[11px]">
+            <div className="rounded-xl bg-[#FBF8F3] dark:bg-white/[0.04] border border-[#0A2E2E]/8 dark:border-white/10 px-3 py-2 min-w-0">
+              <div className="font-mono text-[9px] font-bold uppercase tracking-wider text-[#5C625F] dark:text-[#98A29E]">
+                Post / Cadre
+              </div>
+              <div className="font-bold text-[#141C1B] dark:text-[#F4F1EA] truncate mt-0.5">
+                {item.post && item.post !== 'Unspecified' ? item.post : 'Railway Staff'}
+              </div>
+            </div>
+            <div className="rounded-xl bg-[#FBF8F3] dark:bg-white/[0.04] border border-[#0A2E2E]/8 dark:border-white/10 px-3 py-2 min-w-0">
+              <div className="font-mono text-[9px] font-bold uppercase tracking-wider text-[#5C625F] dark:text-[#98A29E]">
+                Department
+              </div>
+              <div className="font-bold text-[#141C1B] dark:text-[#F4F1EA] truncate mt-0.5">
+                {item.department || 'Unspecified'}
+              </div>
+            </div>
+            <div className="rounded-xl bg-[#FBF8F3] dark:bg-white/[0.04] border border-[#0A2E2E]/8 dark:border-white/10 px-3 py-2 min-w-0">
+              <div className="font-mono text-[9px] font-bold uppercase tracking-wider text-[#5C625F] dark:text-[#98A29E]">
+                Grade Pay
+              </div>
+              <div className="font-mono font-extrabold tabular-nums text-[#0A2E2E] dark:text-teal-300 mt-0.5">
+                ₹{item.gradePay}
+                {payLevelShort ? <span className="text-[10px] font-semibold text-[#5C625F] dark:text-[#98A29E] ml-1">({payLevelShort})</span> : null}
+              </div>
+            </div>
+            <div className="rounded-xl bg-[#FBF8F3] dark:bg-white/[0.04] border border-[#0A2E2E]/8 dark:border-white/10 px-3 py-2 min-w-0">
+              <div className="font-mono text-[9px] font-bold uppercase tracking-wider text-[#5C625F] dark:text-[#98A29E]">
+                Category
+              </div>
+              <div className="font-mono font-extrabold text-[#141C1B] dark:text-[#F4F1EA] mt-0.5">
+                {item.category || 'UR'}
+              </div>
+            </div>
+          </div>
+
+          {/* Full Un-truncated Match Reason Strip */}
+          {item.matchReason && (
+            <div
+              className={cn(
+                'rounded-xl px-3 py-2 text-[11px] font-semibold leading-snug border flex items-start gap-2',
+                strength.level === 'strong'
+                  ? 'bg-emerald-50/90 text-emerald-900 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-200 dark:border-emerald-800/60'
+                  : strength.level === 'medium'
+                    ? 'bg-amber-50/90 text-amber-900 border-amber-200 dark:bg-amber-950/40 dark:text-amber-200 dark:border-amber-800/60'
+                    : 'bg-[#F4EFE6]/80 text-[#33413F] border-[#0A2E2E]/10 dark:bg-white/[0.05] dark:text-slate-200 dark:border-white/10'
+              )}
+            >
+              <span className={cn('w-2 h-2 rounded-full shrink-0 mt-1', strength.stripClass || 'bg-[#0D6B5E]')} />
+              <span>{item.matchReason}</span>
+            </div>
+          )}
         </div>
 
         {/* Physical Boarding-Pass Perforation */}
@@ -577,22 +681,7 @@ export const TransferCard: React.FC<{
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3.5 flex items-center justify-between gap-2 flex-wrap">
-          <div className="flex items-center gap-1.5 flex-wrap text-[11px] font-semibold">
-            <span className="font-mono tabular-nums px-2.5 py-1 rounded-lg bg-[#FBF8F3] dark:bg-white/[0.06] text-[#0A2E2E] dark:text-[#F4F1EA] border border-[#0A2E2E]/10 dark:border-white/10">
-              GP ₹{item.gradePay}
-            </span>
-            <span className="font-mono px-2.5 py-1 rounded-lg bg-[#FBF8F3] dark:bg-white/[0.06] text-[#141C1B] dark:text-slate-200 border border-[#0A2E2E]/10 dark:border-white/10">
-              {item.category}
-            </span>
-            {item.matchReason && (
-              <span className="px-2 py-1 rounded-lg text-[10px] font-semibold text-[#5C625F] dark:text-[#98A29E] bg-[#F7F2EA]/70 dark:bg-white/[0.05] max-w-[165px] truncate">
-                {item.matchReason}
-              </span>
-            )}
-          </div>
-
-          <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+        <div className="px-5 py-3 flex items-center justify-end gap-1.5 flex-wrap">
             {onDraftAnnexure && (
               <button
                 type="button"
@@ -646,7 +735,6 @@ export const TransferCard: React.FC<{
               </button>
             )}
             {actionButton}
-          </div>
         </div>
       </SpotlightCard>
     </div>

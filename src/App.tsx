@@ -588,7 +588,15 @@ function AppContent() {
                 </div>
               ) : (
                 <div className="flex items-center gap-1.5 pl-0.5">
-                  <NotificationsCenter />
+                  <NotificationsCenter
+                    onNavigate={handleNavigate}
+                    onOpenSearch={handleCommandSearch}
+                    onOpenListing={(id) => {
+                      const cleanId = id.replace(/^(pool|hrms)-/, '');
+                      setActiveListingId(cleanId);
+                      setActiveTab('listing');
+                    }}
+                  />
                   <div className="relative" ref={accountMenuRef}>
                     <button
                       type="button"

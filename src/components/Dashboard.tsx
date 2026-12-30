@@ -14,7 +14,11 @@ import {
   Copy,
   Send,
   Share2,
+  Radar,
+  RefreshCw,
+  Bell,
 } from 'lucide-react';
+import { toast } from 'sonner';
 import { useUser } from '../context/UserContext';
 import { apiFetch, buildWhatsAppTransferMessage, escapeHtml, openPrintableDocument } from '../lib/api';
 import { getPayLevelLabel } from '../data/railwayMasterData';
@@ -31,6 +35,9 @@ export default function Dashboard({ onNavigate }: { onNavigate: (tab: string) =>
   });
   const [insights, setInsights] = useState<any>(null);
   const [alerts, setAlerts] = useState<any[]>([]);
+  const [recentMatches, setRecentMatches] = useState<any[]>([]);
+  const [autoMatchEnabled, setAutoMatchEnabled] = useState<boolean>(true);
+  const [scanningMatches, setScanningMatches] = useState(false);
   const [copiedShare, setCopiedShare] = useState(false);
 
   useEffect(() => {
@@ -43,7 +50,57 @@ export default function Dashboard({ onNavigate }: { onNavigate: (tab: string) =>
     apiFetch('/api/alerts').then(({ ok, data }) => {
       if (ok && Array.isArray(data?.alerts)) setAlerts(data.alerts);
     });
-  }, []);
+    if (user?.hrmsId) {
+      apiFetch(`/api/notifications/${user.hrmsId}`).then(({ ok, data }) => {
+        if (ok && Array.isArray(data?.notifications)) {
+          setRecentMatches(data.notifications.filter((n: any) => n.type === 'match_found').slice(0, 3));
+        }
+      });
+    }
+  }, [user?.hrmsId]);
+
+  useEffect(() => {
+    if (typeof (transferRequest as any)?.autoMatchEnabled === 'boolean') {
+      setAutoMatchEnabled((transferRequest as any).autoMatchEnabled);
+    }
+  }, [transferRequest]);
+
+  const handleToggleAutoMatch = async () => {
+    const nextVal = !autoMatchEnabled;
+    setAutoMatchEnabled(nextVal);
+    const { ok, data } = await apiFetch('/api/notifications/auto-match-preference', {
+      method: 'PATCH',
+      body: JSON.stringify({ enabled: nextVal }),
+    });
+    if (ok) {
+      toast.success(nextVal ? 'Auto-Match Radar ON — you will get NEW match alerts automatically!' : 'Auto-Match Radar paused.');
+    } else {
+      setAutoMatchEnabled(!nextVal);
+      toast.error(data?.message || 'Could not update Auto-Match setting.');
+    }
+  };
+
+  const handleScanForMatches = async () => {
+    if (scanningMatches) return;
+    setScanningMatches(true);
+    try {
+      const { ok, data } = await apiFetch('/api/notifications/scan-now', { method: 'POST' });
+      if (ok && data) {
+        if (Array.isArray(data.notifications)) {
+          setRecentMatches(data.notifications.filter((n: any) => n.type === 'match_found').slice(0, 3));
+        }
+        if (data.newCount > 0) {
+          toast.success(`${data.newCount} NEW match notification(s) sent to your bell inbox!`);
+        } else {
+          toast.info(`Scanned ${data.directFound || 0} direct & ${data.chainsFound || 0} chain matches — no new duplicates.`);
+        }
+      } else {
+        toast.error(data?.message || 'Scan failed — please try again.');
+      }
+    } finally {
+      setScanningMatches(false);
+    }
+  };
 
   const handleDeleteAlert = async (id: string) => {
     const { ok } = await apiFetch(`/api/alerts/${id}`, { method: 'DELETE' });
@@ -162,6 +219,103 @@ export default function Dashboard({ onNavigate }: { onNavigate: (tab: string) =>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 space-y-6">
+          {/* Autonomous Auto-Match Radar Card */}
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-emerald-200 dark:border-emerald-900/60 shadow-sm p-5 sm:p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                  <Radar size={20} />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className="font-bold text-slate-900 dark:text-white text-sm">
+                      Auto-Match Radar
+                    </h3>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider ${
+                        autoMatchEnabled
+                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-300'
+                          : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                      }`}
+                    >
+                      {autoMatchEnabled ? 'ON • Auto-Watching' : 'Paused'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    {transferRequest
+                      ? `Watching ${transferRequest.division} → ${(transferRequest.wantedDivisions?.[0] || transferRequest.wantedZones?.[0] || 'Open')} • ${transferRequest.post} (GP ₹${transferRequest.gradePay}). New data triggers instant NEW match alerts.`
+                      : 'Save your transfer requirement in My Profile to enable automatic match notifications.'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleToggleAutoMatch}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer transition-colors ${
+                    autoMatchEnabled
+                      ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300'
+                      : 'border-slate-200 bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                  }`}
+                >
+                  {autoMatchEnabled ? 'Pause' : 'Turn ON'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleScanForMatches}
+                  disabled={scanningMatches || !transferRequest}
+                  className="px-3.5 py-1.5 rounded-xl bg-[#0A2E2E] hover:bg-[#072222] dark:bg-teal-500 text-white dark:text-[#061D1D] text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw size={12} className={scanningMatches ? 'animate-spin' : ''} />
+                  {scanningMatches ? 'Scanning…' : 'Scan for New Matches Now'}
+                </button>
+              </div>
+            </div>
+
+            {recentMatches.length > 0 && (
+              <div className="space-y-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+                <div className="flex items-center justify-between text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                  <span className="flex items-center gap-1">
+                    <Bell size={11} className="text-emerald-600" /> Latest Auto-Matched Alerts
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('matchmaker')}
+                    className="text-emerald-700 dark:text-teal-300 hover:underline cursor-pointer normal-case"
+                  >
+                    View in Matches →
+                  </button>
+                </div>
+                <div className="grid gap-2">
+                  {recentMatches.map((m: any) => (
+                    <div
+                      key={m._id}
+                      onClick={() => onNavigate(m.actionTab === 'explore' ? 'explore' : 'matchmaker')}
+                      className="p-3 rounded-xl bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-100 dark:border-emerald-900/50 flex items-center justify-between gap-3 cursor-pointer hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition-colors"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          {!m.isRead && (
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-black">
+                              NEW
+                            </span>
+                          )}
+                          <span className="text-xs font-bold text-slate-800 dark:text-white truncate">
+                            {m.title}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                          {m.message}
+                        </p>
+                      </div>
+                      <ArrowRight size={14} className="text-emerald-600 shrink-0" />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
           {/* Active Transfer Profile */}
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
             <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800 flex justify-between items-center">

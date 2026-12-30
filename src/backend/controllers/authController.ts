@@ -10,7 +10,7 @@ import { signToken, type AuthRequest } from '../middlewares/auth';
 import { ENV } from '../config/env';
 import { normalizeDepartment } from '../../data/railwayMasterData';
 import { cache } from '../services/cacheService';
-import { triggerMatchingAlertsForListing } from '../services/alertService';
+import { runAutoMatchForUser, triggerMatchingAlertsForListing } from '../services/alertService';
 
 const BCRYPT_ROUNDS = 10;
 const MAX_FAILED_ATTEMPTS = 5;
@@ -173,6 +173,7 @@ export const registerAndOnboard = async (req: Request, res: Response, next: any)
     cache.invalidate('smart:');
 
     triggerMatchingAlertsForListing({
+      listingId: `hrms-${transferRequest._id}`,
       userId: String(user._id),
       senderName: user.name,
       zone: data.zone,
@@ -184,6 +185,9 @@ export const registerAndOnboard = async (req: Request, res: Response, next: any)
       gradePay: data.gradePay,
       category: data.category,
     }).catch(() => {});
+
+    // Immediately scan directory + 3-way/4-way chains for this newly registered employee
+    runAutoMatchForUser(String(user._id), user.hrmsId).catch(() => {});
 
     const token = signToken({
       hrmsId: user.hrmsId,

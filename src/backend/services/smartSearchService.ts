@@ -101,7 +101,7 @@ export interface SmartChainNode {
 
 export interface SmartChainRoute {
   id: string;
-  type: '3-way';
+  type: '3-way' | '4-way';
   matchScore: number;
   quality: 'high' | 'medium' | 'low';
   bridgeLabel: string;
@@ -261,61 +261,24 @@ function extractAllLocations(text: string): ParsedLocation[] {
 
 export function parseNaturalTransferQuery(rawQuery: string): InterpretedQuery {
   const q = String(rawQuery || '').trim();
+  const qClean = q
+    .replace(/^(?:muje|mujhe|mujhko|mereko|humko|hume|i\s+want\s+(?:a\s+)?(?:mutual\s+)?(?:transfer\s+)?(?:to\s+)?|i\s+need\s+(?:a\s+)?(?:mutual\s+)?(?:transfer\s+)?(?:to\s+)?|want\s+(?:transfer\s+)?(?:to\s+)?|need\s+(?:transfer\s+)?(?:to\s+)?|looking\s+for\s+(?:transfer\s+)?(?:to\s+)?)\s+/i, '')
+    .replace(/\s+(?:jana\s*hai|jaana\s*hai|jana\s*h|jaana\s*h|jaana|jana|aana\s*hai|aana\s*h|chahiye|chahye|chaiye)\s*$/i, '')
+    .trim();
   const low = q.toLowerCase();
+  const hasGoingToIntent = /\b(?:jana\s*hai|jaana\s*hai|jana\s*h|jaana\s*h|aana\s*hai|aana\s*h|want(?:ed)?|chahiye|chahye|chaiye|need|to\s+go|looking\s+for|transfer\s+to)\b/i.test(
+    low
+  );
 
   let direction: InterpretedQuery['direction'] = 'any';
   let fromLocation: ParsedLocation | null = null;
   let toLocation: ParsedLocation | null = null;
   let targetLocation: ParsedLocation | null = null;
 
-  // 1. Destination-first + from/se phrasing (MUST run before naive se/to/from split!)
-  //    Examples: "jaipur jana hai kota se", "muje jaipur jana h bhavnagar se", "need jaipur from kota", "jaipur chahiye kota se", "jaipur aana h kota se"
-  const destFirstMatch =
-    q.match(/^(?:want\s+(?:transfer\s+)?(?:to\s+)?|need\s+|looking\s+for\s+)?(.+?)\s+(?:jana\s*hai|jaana\s*hai|jana\s*h|jaana\s*h|aana\s*hai|aana\s*h|chahiye|chahye|from)\s+(.+)$/i) ||
-    q.match(/^(?:want\s+(?:transfer\s+)?(?:to\s+)?|need\s+)?(.+?)\s+(?:ke\s+liye\s+)?se\s+(.+)$/i);
-
-  if (destFirstMatch) {
-    const firstPart = destFirstMatch[1].trim();
-    const secondPart = destFirstMatch[2].trim();
-    const isExplicitDestFirst =
-      /\b(?:jana\s*hai|jaana\s*hai|jana\s*h|jaana\s*h|aana\s*hai|aana\s*h|chahiye|chahye|from)\b/i.test(destFirstMatch[0]);
-
-    if (isExplicitDestFirst) {
-      const destLoc = extractSingleLocation(firstPart);
-      // Clean trailing words like "se" from second part
-      const srcClean = secondPart.replace(/\b(?:se|posted|hu|hun|mein|me)\b/gi, ' ').trim();
-      const srcLoc = extractSingleLocation(srcClean);
-      if (destLoc && srcLoc && (destLoc.division !== srcLoc.division || destLoc.zone !== srcLoc.zone)) {
-        direction = 'route';
-        fromLocation = srcLoc;
-        toLocation = destLoc;
-        targetLocation = destLoc;
-      }
-    }
-  }
-
-  // 2. Posted-first two-location phrasing:
-  //    Examples: "mai kota me posted hu jaipur chahiye", "posted in kota want jaipur", "working in kota need jaipur"
-  if (direction !== 'route') {
-    const postedFirstMatch = q.match(
-      /(?:posted\s+(?:in|at)|working\s+(?:in|at)|mai|main|me)\s+(.+?)\s+(?:me\s*posted\s*hu|mein\s*hu|me\s*hu|me\s*hun|want(?:ed)?|need|chahiye|chahye|to)\s+(.+)$/i
-    );
-    if (postedFirstMatch) {
-      const srcLoc = extractSingleLocation(postedFirstMatch[1]);
-      const destLoc = extractSingleLocation(postedFirstMatch[2]);
-      if (srcLoc && destLoc && (srcLoc.division !== destLoc.division || srcLoc.zone !== destLoc.zone)) {
-        direction = 'route';
-        fromLocation = srcLoc;
-        toLocation = destLoc;
-        targetLocation = destLoc;
-      }
-    }
-  }
-
-  // 3. Standard explicit route phrasing:
-  //    Examples: "kota se jaipur", "kota to jaipur", "from kota to jaipur", "WR -> NWR", "kota <-> jaipur"
-  if (direction !== 'route') {
-    const qStripped = q.replace(/^\s*from\s+/i, '');
+  // 1. Standard explicit origin -> destination route phrasing FIRST when "X se Y jana hai" / "X to Y" / "X -> Y"
+  //    Examples: "muje bhavnagar se kota jana hai", "bhavnagar se kota", "kota to jaipur", "from kota to jaipur", "WR -> NWR"
+  {
+    const qStripped = qClean.replace(/^\s*from\s+/i, '').trim();
     const mArrow = ARROW_RE.exec(qStripped);
     const mSep = !mArrow ? SE_TO_RE.exec(qStripped) : null;
     const sep = mArrow || mSep;
@@ -334,16 +297,57 @@ export function parseNaturalTransferQuery(rawQuery: string): InterpretedQuery {
     }
   }
 
-  // 4. Fallback: detect two ordered locations if still not resolved
+  // 2. Destination-first + from/se phrasing:
+  //    Examples: "jaipur jana hai kota se", "muje jaipur jana h bhavnagar se", "need jaipur from kota", "jaipur chahiye kota se", "jaipur aana h kota se"
+  if (direction !== 'route') {
+    const destFirstMatch =
+      q.match(/^(?:muje|mujhe|mujhko|mereko|want\s+(?:transfer\s+)?(?:to\s+)?|need\s+|looking\s+for\s+)?\s*(.+?)\s+(?:jana\s*hai|jaana\s*hai|jana\s*h|jaana\s*h|aana\s*hai|aana\s*h|chahiye|chahye|chaiye|from)\s+(.+)$/i) ||
+      q.match(/^(?:muje|mujhe|want\s+(?:transfer\s+)?(?:to\s+)?|need\s+)?\s*(.+?)\s+(?:ke\s+liye\s+)?se\s+(.+)$/i);
+
+    if (destFirstMatch) {
+      const firstPart = destFirstMatch[1].trim();
+      const secondPart = destFirstMatch[2].trim();
+      const isExplicitDestFirst =
+        /\b(?:jana\s*hai|jaana\s*hai|jana\s*h|jaana\s*h|aana\s*hai|aana\s*h|chahiye|chahye|chaiye|from)\b/i.test(destFirstMatch[0]);
+
+      if (isExplicitDestFirst) {
+        const destLoc = extractSingleLocation(firstPart);
+        const srcClean = secondPart.replace(/\b(?:se|posted|hu|hun|mein|me|jana\s*hai|jana\s*h|jaana\s*hai|chahiye)\b/gi, ' ').trim();
+        const srcLoc = extractSingleLocation(srcClean);
+        if (destLoc && srcLoc && (destLoc.division !== srcLoc.division || destLoc.zone !== srcLoc.zone)) {
+          direction = 'route';
+          fromLocation = srcLoc;
+          toLocation = destLoc;
+          targetLocation = destLoc;
+        }
+      }
+    }
+  }
+
+  // 3. Posted-first two-location phrasing:
+  //    Examples: "mai kota me posted hu jaipur chahiye", "posted in kota want jaipur", "working in kota need jaipur"
+  if (direction !== 'route') {
+    const postedFirstMatch = q.match(
+      /(?:posted\s+(?:in|at)|working\s+(?:in|at)|mai|main|me)\s+(.+?)\s+(?:me\s*posted\s*hu|mein\s*hu|me\s*hu|me\s*hun|want(?:ed)?|need|chahiye|chahye|to)\s+(.+)$/i
+    );
+    if (postedFirstMatch) {
+      const srcLoc = extractSingleLocation(postedFirstMatch[1]);
+      const destLoc = extractSingleLocation(postedFirstMatch[2]);
+      if (srcLoc && destLoc && (srcLoc.division !== destLoc.division || srcLoc.zone !== destLoc.zone)) {
+        direction = 'route';
+        fromLocation = srcLoc;
+        toLocation = destLoc;
+        targetLocation = destLoc;
+      }
+    }
+  }
+
+  // 4. Fallback: detect two ordered locations or single target location
   if (direction !== 'route' && !targetLocation) {
-    const locs = extractAllLocations(q);
+    const locs = extractAllLocations(qClean || q);
     if (locs.length > 0) {
       targetLocation = locs[0];
-      if (
-        /\b(?:jana\s*hai|jaana\s*hai|jana\s*h|jaana\s*h|aana\s*hai|aana\s*h|want(?:ed)?|chahiye|chahye|need|to\s+go|looking\s+for|transfer\s+to)\b/i.test(
-          low
-        )
-      ) {
+      if (hasGoingToIntent) {
         direction = 'to';
       } else if (
         /\b(?:posted\s+(?:in|at)|working\s+(?:in|at)|mein\s*hu|me\s*hu|me\s*hun|se\s+transfer|se\s+nikal|leaving)\b/i.test(
@@ -356,7 +360,8 @@ export function parseNaturalTransferQuery(rawQuery: string): InterpretedQuery {
       } else if (/\bse\b/i.test(low) && !/\bse\s+mutual\b/i.test(low)) {
         direction = 'from';
       } else {
-        direction = 'any';
+        // Bare city searches (e.g. "Kota", "Jaipur") default to showing employees currently posted there (leaving target)
+        direction = 'to';
       }
     }
   }
@@ -432,15 +437,14 @@ function buildSummaryText(opts: {
   const parts: string[] = [];
   if (opts.direction === 'route' && opts.fromLocation && opts.toLocation) {
     parts.push(
-      `Route: ${opts.fromLocation.division || opts.fromLocation.zone} ⇄ ${opts.toLocation.division || opts.toLocation.zone}`
+      `${opts.fromLocation.division || opts.fromLocation.zone} → ${opts.toLocation.division || opts.toLocation.zone} (Direct swaps from ${opts.toLocation.division || opts.toLocation.zone} + 3-Way / 4-Way chains)`
     );
   } else if (opts.targetLocation) {
+    const targetName = opts.targetLocation.division || opts.targetLocation.zone;
     const dirLabel =
-      opts.direction === 'to'
-        ? `Posted in ${opts.targetLocation.division || opts.targetLocation.zone} (wanting out)`
-        : opts.direction === 'from'
-          ? `Seeking transfer to ${opts.targetLocation.division || opts.targetLocation.zone}`
-          : `${opts.targetLocation.division || opts.targetLocation.zone} (${opts.targetLocation.zone})`;
+      opts.direction === 'from'
+        ? `Wanting transfer to ${targetName}`
+        : `Currently posted in ${targetName} (leaving ${targetName})`;
     parts.push(dirLabel);
   }
   if (opts.post) parts.push(opts.post);
@@ -462,15 +466,25 @@ function buildLocationQuery(interpreted: InterpretedQuery, isCommunity: boolean)
   if (interpreted.category) filter.category = interpreted.category;
 
   if (interpreted.direction === 'route' && interpreted.fromLocation && interpreted.toLocation) {
-    // User is in fromLocation, wants to go to toLocation -> find people posted in toLocation wanting fromLocation!
+    // User is in fromLocation, wants to go to toLocation -> find people posted in toLocation wanting fromLocation (or nearby fromLocation / open zone)!
     const fromDivRe = getDivisionRegexPattern(interpreted.fromLocation);
     const toDivRe = getDivisionRegexPattern(interpreted.toLocation);
+    const nearFromRegexes = getNearbyDivisions(
+      interpreted.fromLocation.division,
+      interpreted.fromLocation.zone
+    ).map((d) => new RegExp(escapeRegex(d.division), 'i'));
 
-    const toClauses: any[] = [{ zone: { $in: interpreted.toLocation.zones } }];
-    if (toDivRe) toClauses.push({ division: toDivRe });
+    const toClauses: any[] = [];
+    if (toDivRe) {
+      toClauses.push({ division: toDivRe });
+      toClauses.push({ zone: { $in: interpreted.toLocation.zones }, division: 'Unspecified' });
+    } else {
+      toClauses.push({ zone: { $in: interpreted.toLocation.zones } });
+    }
 
     const wantFromClauses: any[] = [{ wantedZones: { $in: interpreted.fromLocation.zones } }];
     if (fromDivRe) wantFromClauses.push({ wantedDivisions: fromDivRe });
+    if (nearFromRegexes.length > 0) wantFromClauses.push({ wantedDivisions: { $in: nearFromRegexes } });
 
     filter.$and = [{ $or: toClauses }, { $or: wantFromClauses }];
     return filter;
@@ -487,12 +501,11 @@ function buildLocationQuery(interpreted: InterpretedQuery, isCommunity: boolean)
       ? { $or: [{ wantedDivisions: divRe }, { wantedZones: { $in: loc.zones } }] }
       : { wantedZones: { $in: loc.zones } };
 
-    if (interpreted.direction === 'to') {
-      Object.assign(filter, currentClause);
-    } else if (interpreted.direction === 'from') {
+    if (interpreted.direction === 'from') {
       Object.assign(filter, wantedClause);
     } else {
-      filter.$or = [currentClause, wantedClause];
+      // 'to' or bare city ('any') -> show ONLY employees currently posted in target (leaving target)!
+      Object.assign(filter, currentClause);
     }
     return filter;
   }
@@ -509,35 +522,50 @@ function buildLocationQuery(interpreted: InterpretedQuery, isCommunity: boolean)
 
 /**
  * Checks whether a candidate matches a route's division requirements without
- * conflicting explicit divisions (e.g. Jodhpur -> Jabalpur must NOT appear as exact for Kota -> Jaipur).
+ * conflicting explicit divisions (e.g. Jabalpur -> Mumbai Central MUST return 'conflict' for Bhavnagar -> Kota).
  */
-function evaluateRouteStrictness(
+export function evaluateRouteStrictness(
   item: { zone: string; division: string; wantedZones: string[]; wantedDivisions: string[] },
   fromLoc: ParsedLocation,
   toLoc: ParsedLocation
-): 'exact-swap' | 'zone-match' | 'conflict' {
+): 'exact-swap' | 'nearby-dest-match' | 'zone-match' | 'conflict' {
   const postedDivMatch = !toLoc.division || divisionMatchesLoc(item.division, toLoc);
   const postedDivUnspecified = !item.division || item.division === 'Unspecified';
   const postedZoneMatch = zoneMatchesLoc(item.zone, toLoc);
 
+  // Immediately reject unrelated origin divisions (e.g., Jabalpur when user wants Kota)
+  if (!postedDivMatch && !(postedDivUnspecified && postedZoneMatch)) {
+    return 'conflict';
+  }
+
   const wantedDivs = Array.isArray(item.wantedDivisions) ? item.wantedDivisions.filter(Boolean) : [];
   const wantsFromDiv = !fromLoc.division || wantedDivs.some((d) => divisionMatchesLoc(d, fromLoc));
+  const wantsNearFromDiv =
+    Boolean(fromLoc.division) && wantedDivs.some((d) => areDivisionsNearby(fromLoc.division, d));
   const wantsFromZone = (item.wantedZones || []).some((z) => zoneMatchesLoc(z, fromLoc));
-  const wantedDivsEmpty = wantedDivs.length === 0;
 
-  if (!postedZoneMatch && !postedDivMatch) return 'conflict';
-  if (!wantsFromZone && !wantsFromDiv) return 'conflict';
-
-  // Exact division-level reverse swap
+  // Exact division-level reverse swap (e.g., Posted in Kota, wants Bhavnagar)
   if (postedDivMatch && wantsFromDiv) return 'exact-swap';
 
-  // One side exact division & other side unspecified/zone-open
-  if ((postedDivMatch || postedDivUnspecified) && (wantsFromDiv || wantedDivsEmpty)) {
+  // Posted in Kota, wants division nearby Bhavnagar (e.g., Rajkot, Ahmedabad, Vadodara)
+  if (postedDivMatch && wantsNearFromDiv) return 'nearby-dest-match';
+
+  // Posted in Kota (or unspecified in target zone), wants open origin zone with no conflicting explicit division
+  if ((postedDivMatch || (postedDivUnspecified && postedZoneMatch)) && wantsFromZone && wantedDivs.length === 0) {
     return 'zone-match';
   }
 
-  // If explicit non-matching divisions exist on either side, treat as conflict for exactItems
   return 'conflict';
+}
+
+function summarizeWantedShort(item: { wantedDivisions?: string[]; wantedZones?: string[] }): string {
+  const divs = (item.wantedDivisions || []).filter((d) => d && d !== 'Unspecified');
+  if (divs.length > 0) return divs.slice(0, 2).join(', ');
+  const zones = (item.wantedZones || [])
+    .filter((z) => z && z !== 'Unspecified')
+    .map((z) => z.replace(/\s*Railway$/i, '').trim());
+  if (zones.length > 0) return zones.slice(0, 2).join(', ');
+  return 'Open / Any Zone';
 }
 
 export function scoreListing(
@@ -560,9 +588,10 @@ export function scoreListing(
   let score = 0;
   let tier: MatchTier = isNearby ? 'nearby' : 'zone-match';
   let reason = 'All-India Match';
+  const divName = item.division && item.division !== 'Unspecified' ? item.division : item.zone.replace(/\s*Railway$/i, '');
+  const wantedSummary = summarizeWantedShort(item);
 
   if (isNearby) {
-    // Rank closest division higher inside Yellow (58–78) band
     let bestRank = 99;
     const refs: string[] = [];
     if (interpreted.toLocation?.division) refs.push(interpreted.toLocation.division);
@@ -580,66 +609,81 @@ export function scoreListing(
       }
     }
 
-    score += bestRank <= 6 ? Math.max(58, 72 - bestRank * 2) : 56;
-    const targetRef = interpreted.targetLocation?.division || interpreted.targetLocation?.zone || '';
-    const divLabel = item.division && item.division !== 'Unspecified' ? `${item.division} Division` : item.zone;
-    reason = targetRef ? `Near ${targetRef} • ${divLabel}` : `Nearby • ${divLabel}`;
+    score += bestRank <= 6 ? Math.max(58, 74 - bestRank * 2) : 58;
+    const toName = interpreted.toLocation?.division || interpreted.toLocation?.zone || '';
+    const fromName = interpreted.fromLocation?.division || interpreted.fromLocation?.zone || '';
+    const targetName = interpreted.targetLocation?.division || interpreted.targetLocation?.zone || '';
+
+    if (
+      interpreted.direction === 'route' &&
+      interpreted.toLocation &&
+      divisionMatchesLoc(item.division, interpreted.toLocation)
+    ) {
+      reason = `Posted in ${divName} — Wants ${wantedSummary} (use for 3-Way / 4-Way Chain)`;
+      score = Math.max(score, 68);
+    } else if (interpreted.direction === 'route' && toName && fromName) {
+      reason = `Near ${toName} (${divName}) — Wants ${wantedSummary}`;
+    } else if (targetName) {
+      reason = `Near ${targetName} (${divName}) — Wants ${wantedSummary}`;
+    } else {
+      reason = `Nearby (${divName}) — Wants ${wantedSummary}`;
+    }
     tier = 'nearby';
   } else if (interpreted.direction === 'route' && interpreted.fromLocation && interpreted.toLocation) {
     const strict = evaluateRouteStrictness(item, interpreted.fromLocation, interpreted.toLocation);
+    const fromName = interpreted.fromLocation.division || interpreted.fromLocation.zone.replace(/\s*Railway$/i, '');
     if (strict === 'exact-swap') {
-      score += 68;
+      score += 72;
       tier = 'exact-swap';
-      reason = `Exact Swap • ${item.division || item.zone} → ${interpreted.fromLocation.division || interpreted.fromLocation.zone}`;
-    } else {
-      score += 46;
+      reason = `Direct 1-to-1 Swap — Currently in ${divName}, wants ${fromName}`;
+    } else if (strict === 'nearby-dest-match') {
+      const nearWanted =
+        (item.wantedDivisions || []).find((d) => areDivisionsNearby(interpreted.fromLocation!.division, d)) ||
+        wantedSummary;
+      score += 56;
       tier = 'zone-match';
-      reason = `Zone Route • ${item.division !== 'Unspecified' ? item.division : item.zone}`;
+      reason = `Currently in ${divName} — Wants ${nearWanted} (near ${fromName})`;
+    } else {
+      const fromZoneShort = interpreted.fromLocation.zone.replace(/\s*Railway$/i, '');
+      score += 52;
+      tier = 'zone-match';
+      reason = `Currently in ${divName} — Wants ${fromZoneShort} (Open)`;
     }
   } else if (interpreted.targetLocation) {
     const loc = interpreted.targetLocation;
+    const targetName = loc.division || loc.zone.replace(/\s*Railway$/i, '');
     const postedDiv = divisionMatchesLoc(item.division, loc);
     const postedZone = zoneMatchesLoc(item.zone, loc);
     const wantsDiv = (item.wantedDivisions || []).some((d) => divisionMatchesLoc(d, loc));
-    const wantsZone = (item.wantedZones || []).some((z) => zoneMatchesLoc(z, loc));
 
     if (interpreted.direction === 'from') {
-      // User explicitly said "Posted in X" -> prioritize staff wanting to COME to X
       if (wantsDiv) {
-        score += 64;
+        score += 68;
         tier = 'exact-swap';
-        reason = `Wants ${loc.division || item.division} • Direct Match`;
-      } else if (wantsZone) {
-        score += 48;
+        reason = `Currently in ${divName} — Wants to come to ${targetName}`;
+      } else {
+        score += 54;
         tier = 'zone-match';
-        reason = `Wants ${loc.zone}`;
-      } else if (postedDiv) {
-        score += 36;
-        tier = 'zone-match';
-        reason = `Posted in ${item.division}`;
+        reason = `Currently in ${divName} — Wants ${loc.zone.replace(/\s*Railway$/i, '')} (Open)`;
       }
     } else {
-      // direction === 'any' or 'to': ALWAYS prioritize staff CURRENTLY POSTED in target so user can swap IN!
       if (postedDiv) {
-        score += 64;
+        score += 68;
         tier = 'exact-swap';
-        reason = `Posted in ${item.division} • Available to Swap In`;
+        reason = `Currently in ${divName} — Leaving towards ${wantedSummary}`;
       } else if (postedZone) {
-        score += 50;
+        score += 56;
         tier = 'zone-match';
-        reason = `Posted in ${item.zone} (Wants out)`;
-      } else if (wantsDiv) {
-        score += 38;
+        reason = `Currently in ${divName} — Leaving towards ${wantedSummary}`;
+      } else {
+        score += 46;
         tier = 'zone-match';
-        reason = `Also Wants ${loc.division || item.division}`;
-      } else if (wantsZone) {
-        score += 28;
-        tier = 'zone-match';
-        reason = `Wants ${loc.zone}`;
+        reason = `Wants ${targetName} (${divName})`;
       }
     }
   } else {
     score += 42;
+    reason = `Currently in ${divName} — Wants ${wantedSummary}`;
   }
 
   // Station exact boost
@@ -673,12 +717,17 @@ export function scoreListing(
   else if (ageDays <= 30) score += 3;
   else if (ageDays <= 90) score += 1;
 
-  // For exact-swap matches ensure minimum 85 (Strong Green band) if core location matched; keep nearby inside 58–78 (Yellow band)
+  // Enforce clean visual color bands:
+  // Exact-Swap / Direct Target = Green (85–100)
+  // Route Nearby-Dest / Zone-Open = Amber (74–84)
+  // Nearby = Amber (58–78)
   let finalScore = Math.min(100, Math.round(score));
   if (isNearby) {
     finalScore = Math.max(58, Math.min(78, finalScore));
-  } else if (tier === 'exact-swap' && finalScore < 85) {
-    finalScore = Math.min(100, finalScore + 22);
+  } else if (tier === 'exact-swap') {
+    finalScore = Math.max(85, Math.min(100, finalScore < 85 ? finalScore + 20 : finalScore));
+  } else if (interpreted.direction === 'route') {
+    finalScore = Math.max(72, Math.min(84, finalScore));
   }
 
   return {
@@ -689,28 +738,36 @@ export function scoreListing(
 }
 
 /**
- * Pure hash-join 3-way chain route finder:
- * Finds closed loops [You (from → to), Partner B (to → Bridge X), Partner C (Bridge X → from/nearby)].
+ * Pure hash-join 3-way & 4-way chain route finder:
+ * - 3-way: You (from → to) • B (to → X) • C (X → from/nearby)
+ * - 4-way: You (from → to) • B (to → X) • M (X → Y) • C (Y → from/nearby)
  */
 export function computeSmartRouteChains(params: {
   fromLocation: ParsedLocation;
   toLocation: ParsedLocation;
   legBPool: SmartChainNode[];
   legCPool: SmartChainNode[];
+  legMidPool?: SmartChainNode[];
   department?: string | null;
   post?: string | null;
   gradePay?: string | null;
   category?: SocialCategory | null;
   maxChains?: number;
 }): SmartChainRoute[] {
-  const { fromLocation, toLocation, legBPool, legCPool, maxChains = 6 } = params;
+  const { fromLocation, toLocation, legBPool, legCPool, maxChains = 8 } = params;
   const fromLabel = fromLocation.division || fromLocation.zone;
   const toLabel = toLocation.division || toLocation.zone;
+  const fromCanon = (findZoneByDivision(fromLocation.division || '')?.division || fromLocation.division || '').toLowerCase();
+  const toCanon = (findZoneByDivision(toLocation.division || '')?.division || toLocation.division || '').toLowerCase();
 
-  // Index legC by normalized division & zone for O(N) hash-join
-  const cByDiv = new Map<string, SmartChainNode[]>();
-  const cByZone = new Map<string, SmartChainNode[]>();
+  // Deduplicated pool for intermediate hop M in 4-way chains
+  const midMap = new Map<string, SmartChainNode>();
+  for (const n of [...(params.legMidPool || []), ...legBPool, ...legCPool]) {
+    if (!midMap.has(n.id)) midMap.set(n.id, n);
+  }
+  const midPool = Array.from(midMap.values());
 
+  // Index legC and midPool by normalized division & zone for O(N) hash-join
   const pushMap = (map: Map<string, SmartChainNode[]>, key: string, node: SmartChainNode) => {
     const k = key.toLowerCase().trim();
     if (!k || k === 'unspecified') return;
@@ -722,6 +779,8 @@ export function computeSmartRouteChains(params: {
     arr.push(node);
   };
 
+  const cByDiv = new Map<string, SmartChainNode[]>();
+  const cByZone = new Map<string, SmartChainNode[]>();
   for (const c of legCPool) {
     const canonDiv = (findZoneByDivision(c.division)?.division || c.division || '').toLowerCase();
     if (canonDiv) pushMap(cByDiv, canonDiv, c);
@@ -729,96 +788,128 @@ export function computeSmartRouteChains(params: {
     pushMap(cByZone, c.zone, c);
   }
 
-  const chains: SmartChainRoute[] = [];
-  const seenPairs = new Set<string>();
+  const mByDiv = new Map<string, SmartChainNode[]>();
+  const mByZone = new Map<string, SmartChainNode[]>();
+  for (const m of midPool) {
+    const canonDiv = (findZoneByDivision(m.division)?.division || m.division || '').toLowerCase();
+    if (canonDiv) pushMap(mByDiv, canonDiv, m);
+    for (const z of getAllZonesForDivision(m.division)) pushMap(mByZone, z, m);
+    pushMap(mByZone, m.zone, m);
+  }
+
+  const getWantedNorm = (node: SmartChainNode) => ({
+    divs: (node.wantedDivisions || [])
+      .filter((d) => d && d !== 'Unspecified')
+      .map((d) => (findZoneByDivision(d)?.division || d).toLowerCase().trim()),
+    rawDivs: (node.wantedDivisions || []).filter((d) => d && d !== 'Unspecified'),
+    zones: (node.wantedZones || []).filter((z) => z && z !== 'Unspecified').map((z) => z.toLowerCase().trim()),
+  });
+
+  const nodeWantsTarget = (
+    srcWanted: { divs: string[]; zones: string[] },
+    target: SmartChainNode
+  ): 'exact' | 'zone' | 'none' => {
+    const tCanon = (findZoneByDivision(target.division)?.division || target.division || '').toLowerCase();
+    if (tCanon && srcWanted.divs.includes(tCanon)) return 'exact';
+    if (
+      srcWanted.divs.length === 0 &&
+      (srcWanted.zones.includes(target.zone.toLowerCase()) ||
+        getAllZonesForDivision(target.division).some((z) => srcWanted.zones.includes(z.toLowerCase())))
+    ) {
+      return 'zone';
+    }
+    return 'none';
+  };
+
+  const evaluateClosingLeg = (c: SmartChainNode): { mode: 'exact' | 'zone' | 'near' | 'none'; returnDest: string } => {
+    const cWantedDivs = (c.wantedDivisions || []).filter((d) => d && d !== 'Unspecified');
+    const cWantsFromExact =
+      fromLocation.division
+        ? cWantedDivs.some((d) => divisionMatchesLoc(d, fromLocation))
+        : (c.wantedZones || []).some((z) => zoneMatchesLoc(z, fromLocation));
+    if (cWantsFromExact) return { mode: 'exact', returnDest: fromLabel };
+    const cWantsFromZone =
+      cWantedDivs.length === 0 && (c.wantedZones || []).some((z) => zoneMatchesLoc(z, fromLocation));
+    if (cWantsFromZone) return { mode: 'zone', returnDest: fromLabel };
+    const nearMatch =
+      fromLocation.division
+        ? cWantedDivs.find((d) => areDivisionsNearby(fromLocation.division, d))
+        : undefined;
+    if (nearMatch) return { mode: 'near', returnDest: nearMatch };
+    return { mode: 'none', returnDest: fromLabel };
+  };
+
+  const isReqPostOk = (node: SmartChainNode) => {
+    if (!params.post) return true;
+    return evaluatePostCadreCompatibility(
+      {
+        post: params.post,
+        department: params.department || undefined,
+        gradePay: params.gradePay || String(node.gradePay),
+      },
+      node
+    ).allowed;
+  };
+
+  const threeWayChains: SmartChainRoute[] = [];
+  const fourWayChains: SmartChainRoute[] = [];
+  const seen3 = new Set<string>();
+  const seen4 = new Set<string>();
 
   for (const b of legBPool) {
+    if (!isReqPostOk(b)) continue;
+    const bCanon = (findZoneByDivision(b.division)?.division || b.division || '').toLowerCase();
     const bPostedExact = !toLocation.division || divisionMatchesLoc(b.division, toLocation);
     const bPostedNear =
       !bPostedExact &&
       Boolean(toLocation.division && b.division && areDivisionsNearby(toLocation.division, b.division));
-    const bLegQuality: 'high' | 'medium' | 'low' = bPostedExact ? 'high' : 'medium';
+    const bWanted = getWantedNorm(b);
 
-    const bWantedDivs = (b.wantedDivisions || []).map((d) =>
-      (findZoneByDivision(d)?.division || d).toLowerCase().trim()
-    );
-    const bWantedZones = (b.wantedZones || []).map((z) => z.toLowerCase().trim());
-
+    // ─── 3-Way Hash Join: You → B → C → You ───
     const candidateCs = new Set<SmartChainNode>();
-    for (const wd of bWantedDivs) {
+    for (const wd of bWanted.divs) {
       for (const c of cByDiv.get(wd) || []) candidateCs.add(c);
     }
-    for (const wz of bWantedZones) {
-      for (const c of cByZone.get(wz) || []) candidateCs.add(c);
+    if (bWanted.divs.length === 0) {
+      for (const wz of bWanted.zones) {
+        for (const c of cByZone.get(wz) || []) candidateCs.add(c);
+      }
     }
 
     for (const c of candidateCs) {
       if (c.id === b.id) continue;
-      // Same grade pay AND officially compatible post/cadre required for valid mutual transfer chain
       if (String(b.gradePay) !== String(c.gradePay)) continue;
+      if (!isReqPostOk(c)) continue;
       const bcCadre = evaluatePostCadreCompatibility(b, c);
       if (!bcCadre.allowed) continue;
 
-      if (params.post) {
-        const reqSpec = {
-          post: params.post,
-          department: params.department || undefined,
-          gradePay: params.gradePay || String(b.gradePay),
-        };
-        if (!evaluatePostCadreCompatibility(reqSpec, b).allowed) continue;
-        if (!evaluatePostCadreCompatibility(reqSpec, c).allowed) continue;
-      }
-
       const pairKey = `${b.id}|${c.id}`;
-      if (seenPairs.has(pairKey)) continue;
+      if (seen3.has(pairKey)) continue;
 
-      // Verify leg B → C bridge compatibility
-      const cDivCanon = (findZoneByDivision(c.division)?.division || c.division || '').toLowerCase();
-      const bWantsCDiv = bWantedDivs.length > 0 && bWantedDivs.includes(cDivCanon);
-      const bWantsCZone =
-        bWantedZones.includes(c.zone.toLowerCase()) ||
-        getAllZonesForDivision(c.division).some((z) => bWantedZones.includes(z.toLowerCase()));
-      if (!bWantsCDiv && !bWantsCZone) continue;
+      const cCanon = (findZoneByDivision(c.division)?.division || c.division || '').toLowerCase();
+      if (fromCanon && cCanon === fromCanon) continue;
+      if (toCanon && cCanon === toCanon) continue;
 
-      // Skip degenerate bridge that equals origin or destination
-      if (fromLocation.division && divisionMatchesLoc(c.division, fromLocation)) continue;
-      if (toLocation.division && divisionMatchesLoc(c.division, toLocation)) continue;
+      const bToC = nodeWantsTarget(bWanted, c);
+      if (bToC === 'none') continue;
 
-      // Verify leg C → fromLocation (exact OR zone-open OR nearby division)
-      const cWantedDivs = (c.wantedDivisions || []).filter(Boolean);
-      const cWantsFromExact =
-        fromLocation.division
-          ? cWantedDivs.some((d) => divisionMatchesLoc(d, fromLocation))
-          : (c.wantedZones || []).some((z) => zoneMatchesLoc(z, fromLocation));
-      // Only treat zone match as open when partner didn't restrict to a different explicit division
-      const cWantsFromZone =
-        cWantedDivs.length === 0 && (c.wantedZones || []).some((z) => zoneMatchesLoc(z, fromLocation));
-      const cWantsFromNear =
-        !cWantsFromExact &&
-        Boolean(fromLocation.division) &&
-        cWantedDivs.some((d) => areDivisionsNearby(fromLocation.division, d));
+      const close = evaluateClosingLeg(c);
+      if (close.mode === 'none') continue;
 
-      if (!cWantsFromExact && !cWantsFromZone && !cWantsFromNear) continue;
-
-      seenPairs.add(pairKey);
+      seen3.add(pairKey);
 
       const bridgeLabel = c.division && c.division !== 'Unspecified' ? c.division : c.zone;
-      const isNearbyBridge = bPostedNear || cWantsFromNear || !bWantsCDiv;
+      const isNearbyBridge = bPostedNear || close.mode === 'near' || bToC === 'zone' || close.mode === 'zone';
       const leg1Quality: 'high' | 'medium' | 'low' = bPostedExact ? 'high' : 'medium';
-      const leg2Quality: 'high' | 'medium' | 'low' = bWantsCDiv ? 'high' : 'medium';
-      const leg3Quality: 'high' | 'medium' | 'low' = cWantsFromExact
-        ? 'high'
-        : cWantsFromZone || cWantsFromNear
-          ? 'medium'
-          : 'low';
+      const leg2Quality: 'high' | 'medium' | 'low' = bToC === 'exact' ? 'high' : 'medium';
+      const leg3Quality: 'high' | 'medium' | 'low' = close.mode === 'exact' ? 'high' : 'medium';
 
-      let score = 94 + bcCadre.scoreDelta;
+      let score = 95 + bcCadre.scoreDelta;
       if (bPostedNear) score -= 12;
       else if (!bPostedExact) score -= 8;
-      if (!bWantsCDiv) score -= 10;
-      if (cWantsFromNear) score -= 14;
-      else if (!cWantsFromExact) score -= 8;
-
+      if (bToC !== 'exact') score -= 9;
+      if (close.mode === 'near') score -= 12;
+      else if (close.mode === 'zone') score -= 8;
       if (b.isVerified) score += 2;
       if (c.isVerified) score += 2;
 
@@ -829,7 +920,6 @@ export function computeSmartRouteChains(params: {
           categoryWarning = `Category ${params.category} check: verify reservation roster across ${b.category} / ${c.category}.`;
         }
       }
-
       if (bcCadre.tier === 'level1_rbe99') {
         categoryWarning = categoryWarning
           ? `${categoryWarning} • ${bcCadre.ruleRef}`
@@ -837,7 +927,6 @@ export function computeSmartRouteChains(params: {
       }
 
       let finalScore = Math.max(40, Math.min(98, Math.round(score)));
-      // Keep any nearby/zone-only OR cross-dept Level-1 bridge chain honestly inside Yellow (<=82%) so Green (85%+) strictly means Exact Same-Cadre 3-Way!
       if ((isNearbyBridge || bcCadre.tier === 'level1_rbe99') && finalScore > 82) {
         finalScore = 82;
       }
@@ -851,7 +940,7 @@ export function computeSmartRouteChains(params: {
         zone: fromLocation.zone,
         division: fromLabel,
         department: b.department,
-        post: b.post || params.department || 'Your Cadre',
+        post: b.post || params.post || 'Your Cadre',
         gradePay: String(b.gradePay),
         category: params.category || b.category,
         wantedZones: [toLocation.zone],
@@ -860,39 +949,164 @@ export function computeSmartRouteChains(params: {
         listingType: 'you',
       };
 
-      const returnDest = cWantsFromExact
-        ? fromLabel
-        : cWantsFromNear
-          ? cWantedDivs.find((d) => areDivisionsNearby(fromLocation.division, d)) || fromLabel
-          : fromLabel;
-
-      chains.push({
-        id: `chain-${b.id}-${c.id}`,
+      threeWayChains.push({
+        id: `chain3-${b.id}-${c.id}`,
         type: '3-way',
         matchScore: finalScore,
         quality,
         bridgeLabel,
         isNearbyBridge,
         categoryWarning,
-        summary: `You (${fromLabel} → ${toLabel}) • ${b.name} (${b.division || b.zone} → ${bridgeLabel}) • ${c.name} (${bridgeLabel} → ${returnDest})`,
+        summary: `You (${fromLabel} → ${toLabel}) • ${b.name} (${b.division || b.zone} → ${bridgeLabel}) • ${c.name} (${bridgeLabel} → ${close.returnDest})`,
         cycle: [youNode, b, c],
         legQualities: [leg1Quality, leg2Quality, leg3Quality],
       });
-
-      if (leg1Quality === 'high' && leg2Quality === 'high' && leg3Quality === 'high' && chains.length >= 24) {
-        break;
-      }
-      void bLegQuality;
+      if (threeWayChains.length >= 24) break;
     }
-    if (chains.length >= 30) break;
+
+    // ─── 4-Way Hash Join: You → B → M → C → You ───
+    if (fourWayChains.length < 18) {
+      const candidateMs = new Set<SmartChainNode>();
+      for (const wd of bWanted.divs) {
+        for (const m of mByDiv.get(wd) || []) candidateMs.add(m);
+      }
+      if (bWanted.divs.length === 0) {
+        for (const wz of bWanted.zones) {
+          for (const m of mByZone.get(wz) || []) candidateMs.add(m);
+        }
+      }
+
+      for (const m of candidateMs) {
+        if (m.id === b.id) continue;
+        if (String(b.gradePay) !== String(m.gradePay)) continue;
+        if (!isReqPostOk(m)) continue;
+        const mCanon = (findZoneByDivision(m.division)?.division || m.division || '').toLowerCase();
+        if (!mCanon || mCanon === fromCanon || mCanon === toCanon || mCanon === bCanon) continue;
+
+        const bmCadre = evaluatePostCadreCompatibility(b, m);
+        if (!bmCadre.allowed) continue;
+        const bToM = nodeWantsTarget(bWanted, m);
+        if (bToM === 'none') continue;
+
+        const mWanted = getWantedNorm(m);
+        const mCandidateCs = new Set<SmartChainNode>();
+        for (const wd of mWanted.divs) {
+          for (const c of cByDiv.get(wd) || []) mCandidateCs.add(c);
+        }
+        if (mWanted.divs.length === 0) {
+          for (const wz of mWanted.zones) {
+            for (const c of cByZone.get(wz) || []) mCandidateCs.add(c);
+          }
+        }
+
+        for (const c of mCandidateCs) {
+          if (c.id === b.id || c.id === m.id) continue;
+          if (String(m.gradePay) !== String(c.gradePay)) continue;
+          if (!isReqPostOk(c)) continue;
+          const cCanon = (findZoneByDivision(c.division)?.division || c.division || '').toLowerCase();
+          if (!cCanon || cCanon === fromCanon || cCanon === toCanon || cCanon === bCanon || cCanon === mCanon) continue;
+
+          const key4 = `${b.id}|${m.id}|${c.id}`;
+          if (seen4.has(key4)) continue;
+
+          const mcCadre = evaluatePostCadreCompatibility(m, c);
+          const bcCadre = evaluatePostCadreCompatibility(b, c);
+          if (!mcCadre.allowed || !bcCadre.allowed) continue;
+
+          const mToC = nodeWantsTarget(mWanted, c);
+          if (mToC === 'none') continue;
+
+          const close = evaluateClosingLeg(c);
+          if (close.mode === 'none') continue;
+
+          seen4.add(key4);
+
+          const mLabel = m.division && m.division !== 'Unspecified' ? m.division : m.zone;
+          const cLabel = c.division && c.division !== 'Unspecified' ? c.division : c.zone;
+          const isNearbyBridge =
+            bPostedNear || bToM === 'zone' || mToC === 'zone' || close.mode !== 'exact';
+          const leg1Q: 'high' | 'medium' | 'low' = bPostedExact ? 'high' : 'medium';
+          const leg2Q: 'high' | 'medium' | 'low' = bToM === 'exact' ? 'high' : 'medium';
+          const leg3Q: 'high' | 'medium' | 'low' = mToC === 'exact' ? 'high' : 'medium';
+          const leg4Q: 'high' | 'medium' | 'low' = close.mode === 'exact' ? 'high' : 'medium';
+
+          // Slightly below equivalent 3-way so 3-way always ranks ahead when equally exact
+          let score = 92 + Math.min(bmCadre.scoreDelta, mcCadre.scoreDelta, bcCadre.scoreDelta);
+          if (bPostedNear) score -= 10;
+          else if (!bPostedExact) score -= 6;
+          if (bToM !== 'exact') score -= 7;
+          if (mToC !== 'exact') score -= 7;
+          if (close.mode === 'near') score -= 10;
+          else if (close.mode === 'zone') score -= 6;
+          if (b.isVerified) score += 1;
+          if (m.isVerified) score += 1;
+          if (c.isVerified) score += 1;
+
+          let categoryWarning: string | undefined;
+          if (params.category && ['SC', 'ST'].includes(params.category)) {
+            if (b.category !== params.category || m.category !== params.category || c.category !== params.category) {
+              score -= 16;
+              categoryWarning = `Category ${params.category} check: verify roster across ${b.category} / ${m.category} / ${c.category}.`;
+            }
+          }
+          if (bmCadre.tier === 'level1_rbe99' || mcCadre.tier === 'level1_rbe99' || bcCadre.tier === 'level1_rbe99') {
+            categoryWarning = categoryWarning
+              ? `${categoryWarning} • RBE 99/2018`
+              : `Level-1 Cross-Dept (RBE 99/2018): confirm destination medical standards.`;
+          }
+
+          let finalScore = Math.max(40, Math.min(94, Math.round(score)));
+          if (isNearbyBridge && finalScore > 80) finalScore = 80;
+          const quality: 'high' | 'medium' | 'low' =
+            finalScore >= 85 ? 'high' : finalScore >= 60 ? 'medium' : 'low';
+
+          const youNode: SmartChainNode = {
+            id: 'you-origin',
+            hrmsId: 'YOU',
+            name: `You (${fromLabel})`,
+            zone: fromLocation.zone,
+            division: fromLabel,
+            department: b.department,
+            post: b.post || params.post || 'Your Cadre',
+            gradePay: String(b.gradePay),
+            category: params.category || b.category,
+            wantedZones: [toLocation.zone],
+            wantedDivisions: toLocation.division ? [toLocation.division] : [],
+            isVerified: true,
+            listingType: 'you',
+          };
+
+          fourWayChains.push({
+            id: `chain4-${b.id}-${m.id}-${c.id}`,
+            type: '4-way',
+            matchScore: finalScore,
+            quality,
+            bridgeLabel: `${mLabel} → ${cLabel}`,
+            isNearbyBridge,
+            categoryWarning,
+            summary: `You (${fromLabel} → ${toLabel}) • ${b.name} (${toLabel} → ${mLabel}) • ${m.name} (${mLabel} → ${cLabel}) • ${c.name} (${cLabel} → ${close.returnDest})`,
+            cycle: [youNode, b, m, c],
+            legQualities: [leg1Q, leg2Q, leg3Q, leg4Q],
+          });
+
+          if (fourWayChains.length >= 18) break;
+        }
+        if (fourWayChains.length >= 18) break;
+      }
+    }
+
+    if (threeWayChains.length >= 24 && fourWayChains.length >= 18) break;
   }
 
-  return chains
-    .sort((a, b) => {
+  const sortChains = (arr: SmartChainRoute[]) =>
+    arr.sort((a, b) => {
       if (b.matchScore !== a.matchScore) return b.matchScore - a.matchScore;
       return Number(a.isNearbyBridge) - Number(b.isNearbyBridge);
-    })
-    .slice(0, maxChains);
+    });
+
+  const best3 = sortChains(threeWayChains).slice(0, 5);
+  const best4 = sortChains(fourWayChains).slice(0, 4);
+  return sortChains([...best3, ...best4]).slice(0, maxChains);
 }
 
 function buildFollowUpChips(interpreted: InterpretedQuery): FollowUpChip[] {
@@ -1035,97 +1249,29 @@ export async function executeSmartSearch(params: {
   let poolItems: any[] = [];
   let poolTotal = 0;
 
-  // Bare-city search fix: fetch "Posted in Target" SEPARATELY so 10× more "Wants Target" posts never crowd out swappable staff!
-  if (interpreted.direction === 'any' && interpreted.targetLocation) {
-    const loc = interpreted.targetLocation;
-    const divRe = getDivisionRegexPattern(loc);
-    const postedClause = divRe
-      ? { $or: [{ division: divRe }, { zone: { $in: loc.zones }, division: 'Unspecified' }] }
-      : { zone: { $in: loc.zones } };
-    const wantedClause = divRe
-      ? { $or: [{ wantedDivisions: divRe }, { wantedZones: { $in: loc.zones } }] }
-      : { wantedZones: { $in: loc.zones } };
-
-    const baseExtra: Record<string, any> = { isActive: true };
-    if (interpreted.department) baseExtra.department = interpreted.department;
-    if (interpreted.gradePay) baseExtra.gradePay = interpreted.gradePay;
-    if (interpreted.category) baseExtra.category = interpreted.category;
-
-    const postedFilter = { ...baseExtra, ...postedClause };
-    const wantedFilter = { ...baseExtra, ...wantedClause };
-
-    const [pHrms, pHrmsCnt, wHrms, pPool, pPoolCnt, wPool, wPoolCnt] = await Promise.all([
-      TransferRequest.find(postedFilter)
-        .populate('userId', 'name hrmsId mobile isVerified status')
-        .sort({ updatedAt: -1 })
-        .skip(Math.floor(skip / 2))
-        .limit(Math.ceil(limit / 2) + 6)
-        .maxTimeMS(5000)
-        .lean(),
-      TransferRequest.countDocuments(postedFilter).maxTimeMS(5000),
-      TransferRequest.find(wantedFilter)
-        .populate('userId', 'name hrmsId mobile isVerified status')
-        .sort({ updatedAt: -1 })
-        .limit(8)
-        .maxTimeMS(5000)
-        .lean(),
-      CommunityPost.find(postedFilter)
-        .sort({ postedAt: -1, createdAt: -1 })
-        .skip(skip)
-        .limit(Math.ceil(limit * 0.75) + 8)
-        .maxTimeMS(5000)
-        .lean(),
-      CommunityPost.countDocuments(postedFilter).maxTimeMS(5000),
-      CommunityPost.find(wantedFilter)
-        .sort({ postedAt: -1, createdAt: -1 })
-        .limit(12)
-        .maxTimeMS(5000)
-        .lean(),
-      CommunityPost.countDocuments(wantedFilter).maxTimeMS(5000),
-    ]);
-
-    const seenH = new Set<string>();
-    for (const r of [...pHrms, ...wHrms] as any[]) {
-      const id = String(r._id);
-      if (!seenH.has(id)) {
-        seenH.add(id);
-        hrmsItems.push(r);
-      }
-    }
-    hrmsTotal = pHrmsCnt || 0;
-
-    const seenP = new Set<string>();
-    for (const p of [...pPool, ...wPool] as any[]) {
-      const id = String(p._id);
-      if (!seenP.has(id)) {
-        seenP.add(id);
-        poolItems.push(p);
-      }
-    }
-    poolTotal = Math.max(pPoolCnt || 0, (pPoolCnt || 0) + Math.min(wPoolCnt || 0, 12));
-  } else {
-    const [hI, hT, pI, pT] = await Promise.all([
-      TransferRequest.find(hrmsFilter)
-        .populate('userId', 'name hrmsId mobile isVerified status')
-        .sort({ updatedAt: -1 })
-        .skip(Math.floor(skip / 2))
-        .limit(Math.ceil(limit / 2) + 8)
-        .maxTimeMS(5000)
-        .lean(),
-      TransferRequest.countDocuments(hrmsFilter).maxTimeMS(5000),
-      CommunityPost.find(poolFilter)
-        .sort({ postedAt: -1, createdAt: -1 })
-        .skip(skip)
-        .limit(limit + 12)
-        .maxTimeMS(5000)
-        .lean(),
-      CommunityPost.countDocuments(poolFilter).maxTimeMS(5000),
-    ]);
-    hrmsItems = hI as any[];
-    hrmsTotal = hT;
-    poolItems = pI as any[];
-    poolTotal = pT;
-  }
+  // Bare-city & target searches ("Kota", "muje kota jana hai") show ONLY employees CURRENTLY POSTED in target (leaving target)!
+  // Only explicit direction='from' queries show employees wanting to come to target.
+  const [hI, hT, pI, pT] = await Promise.all([
+    TransferRequest.find(hrmsFilter)
+      .populate('userId', 'name hrmsId mobile isVerified status')
+      .sort({ updatedAt: -1 })
+      .skip(Math.floor(skip / 2))
+      .limit(Math.ceil(limit / 2) + 8)
+      .maxTimeMS(5000)
+      .lean(),
+    TransferRequest.countDocuments(hrmsFilter).maxTimeMS(5000),
+    CommunityPost.find(poolFilter)
+      .sort({ postedAt: -1, createdAt: -1 })
+      .skip(skip)
+      .limit(limit + 12)
+      .maxTimeMS(5000)
+      .lean(),
+    CommunityPost.countDocuments(poolFilter).maxTimeMS(5000),
+  ]);
+  hrmsItems = hI as any[];
+  hrmsTotal = hT;
+  poolItems = pI as any[];
+  poolTotal = pT;
 
   const mapHrms = (r: any, isNearby: boolean): UnifiedListing | null => {
     const u = r.userId;
@@ -1222,8 +1368,8 @@ export async function executeSmartSearch(params: {
     };
   };
 
-  // For route queries, separate out division conflicts so e.g. Jodhpur->Jabalpur does not pollute Kota->Jaipur exactItems
-  const conflictOverflow: UnifiedListing[] = [];
+  // For route queries, strictly reject division conflicts (NEVER dump unrelated pairs like Jabalpur->Mumbai into exactItems or nearbyItems!)
+  let rejectedConflictCount = 0;
   const exactNormalized: UnifiedListing[] = [];
   const exactPoolRawIds: any[] = [];
   const exactHrmsRawIds: any[] = [];
@@ -1235,8 +1381,7 @@ export async function executeSmartSearch(params: {
       interpreted.toLocation &&
       evaluateRouteStrictness(r, interpreted.fromLocation, interpreted.toLocation) === 'conflict'
     ) {
-      const m = mapHrms(r, true);
-      if (m) conflictOverflow.push(m);
+      rejectedConflictCount++;
       continue;
     }
     const mapped = mapHrms(r, false);
@@ -1253,7 +1398,7 @@ export async function executeSmartSearch(params: {
       interpreted.toLocation &&
       evaluateRouteStrictness(p, interpreted.fromLocation, interpreted.toLocation) === 'conflict'
     ) {
-      conflictOverflow.push(mapPool(p, true));
+      rejectedConflictCount++;
       continue;
     }
     exactNormalized.push(mapPool(p, false));
@@ -1287,15 +1432,15 @@ export async function executeSmartSearch(params: {
   const exactTotal =
     interpreted.post
       ? filteredExact.length
-      : interpreted.direction === 'route' && conflictOverflow.length > 0
+      : interpreted.direction === 'route' && rejectedConflictCount > 0
         ? exactNormalized.length
         : (hrmsTotal || 0) + (poolTotal || 0);
 
-  // Direction-Aware & Route-Aware Nearby Discovery
+  // Direction-Aware & Route-Aware Nearby Discovery (strictly relevant only!)
   let nearbyItems: UnifiedListing[] = [];
   let nearbyTotal = 0;
 
-  if (params.includeNearby !== false && interpreted.nearbyDivisions.length > 0) {
+  if (params.includeNearby !== false && interpreted.targetLocation) {
     const toDivRegexes = interpreted.nearbyDivisions.map((d) => new RegExp(escapeRegex(d.division), 'i'));
 
     const buildNearbyOr = (): any[] => {
@@ -1305,117 +1450,135 @@ export async function executeSmartSearch(params: {
         const nearFromDivs = getNearbyDivisions(interpreted.fromLocation.division, interpreted.fromLocation.zone);
         const nearFromRegexes = nearFromDivs.map((d) => new RegExp(escapeRegex(d.division), 'i'));
 
-        const branches: any[] = [
-          // Posted near destination & wanting origin
-          {
+        const branches: any[] = [];
+        // 1. Employees posted in target (e.g. Kota) leaving towards ANY other division (useful for 3-way/4-way chains!)
+        if (toDivRe) {
+          branches.push({ division: toDivRe });
+        } else {
+          branches.push({ zone: { $in: interpreted.toLocation.zones } });
+        }
+        // 2. Employees posted NEAR target (e.g. Ratlam, Jaipur, Ajmer, Bhopal) wanting origin or nearby origin
+        if (toDivRegexes.length > 0) {
+          branches.push({
             division: { $in: toDivRegexes },
             $or: [
               ...(fromDivRe ? [{ wantedDivisions: fromDivRe }] : []),
+              ...(nearFromRegexes.length > 0 ? [{ wantedDivisions: { $in: nearFromRegexes } }] : []),
               { wantedZones: { $in: interpreted.fromLocation.zones } },
             ],
-          },
-        ];
-        if (nearFromRegexes.length > 0) {
-          // Posted at destination & wanting near origin
-          branches.push({
-            $or: [
-              ...(toDivRe ? [{ division: toDivRe }] : []),
-              { zone: { $in: interpreted.toLocation.zones } },
-            ],
-            wantedDivisions: { $in: nearFromRegexes },
           });
         }
         return branches;
       }
 
-      if (interpreted.direction === 'to') {
-        return [{ division: { $in: toDivRegexes } }];
-      }
       if (interpreted.direction === 'from') {
-        return [{ wantedDivisions: { $in: toDivRegexes } }];
+        return toDivRegexes.length > 0 ? [{ wantedDivisions: { $in: toDivRegexes } }] : [];
       }
-      return [{ division: { $in: toDivRegexes } }, { wantedDivisions: { $in: toDivRegexes } }];
+      // Target-only ('to' / bare city): show ONLY employees posted in nearby divisions (ready to leave nearby!)
+      return toDivRegexes.length > 0 ? [{ division: { $in: toDivRegexes } }] : [];
     };
 
     const nearOr = buildNearbyOr();
-    const nearPoolFilter: Record<string, any> = {
-      isActive: true,
-      _id: { $nin: exactPoolRawIds },
-      $or: nearOr,
-    };
-    const nearHrmsFilter: Record<string, any> = {
-      isActive: true,
-      _id: { $nin: exactHrmsRawIds },
-      $or: nearOr,
-    };
+    if (nearOr.length > 0) {
+      const nearPoolFilter: Record<string, any> = {
+        isActive: true,
+        _id: { $nin: exactPoolRawIds },
+        $or: nearOr,
+      };
+      const nearHrmsFilter: Record<string, any> = {
+        isActive: true,
+        _id: { $nin: exactHrmsRawIds },
+        $or: nearOr,
+      };
 
-    if (interpreted.department) {
-      nearPoolFilter.department = interpreted.department;
-      nearHrmsFilter.department = interpreted.department;
-    }
-    if (interpreted.gradePay) {
-      nearPoolFilter.gradePay = interpreted.gradePay;
-      nearHrmsFilter.gradePay = interpreted.gradePay;
-    }
-    if (interpreted.category) {
-      nearPoolFilter.category = interpreted.category;
-      nearHrmsFilter.category = interpreted.category;
-    }
-
-    const [nHrms, nHrmsCount, nPool, nPoolCount] = await Promise.all([
-      TransferRequest.find(nearHrmsFilter)
-        .populate('userId', 'name hrmsId mobile isVerified status')
-        .sort({ updatedAt: -1 })
-        .limit(8)
-        .maxTimeMS(5000)
-        .lean(),
-      TransferRequest.countDocuments(nearHrmsFilter).maxTimeMS(5000),
-      CommunityPost.find(nearPoolFilter)
-        .sort({ postedAt: -1, createdAt: -1 })
-        .limit(16)
-        .maxTimeMS(5000)
-        .lean(),
-      CommunityPost.countDocuments(nearPoolFilter).maxTimeMS(5000),
-    ]);
-
-    const seenNearIds = new Set<string>();
-    const combinedNearby: UnifiedListing[] = [];
-    for (const item of [
-      ...nHrms.map((r: any) => mapHrms(r, true)).filter((x): x is UnifiedListing => x !== null),
-      ...nPool.map((p: any) => mapPool(p, true)),
-      ...conflictOverflow,
-    ]) {
-      if (!seenNearIds.has(item.id)) {
-        seenNearIds.add(item.id);
-        combinedNearby.push(item);
+      if (interpreted.department) {
+        nearPoolFilter.department = interpreted.department;
+        nearHrmsFilter.department = interpreted.department;
       }
+      if (interpreted.gradePay) {
+        nearPoolFilter.gradePay = interpreted.gradePay;
+        nearHrmsFilter.gradePay = interpreted.gradePay;
+      }
+      if (interpreted.category) {
+        nearPoolFilter.category = interpreted.category;
+        nearHrmsFilter.category = interpreted.category;
+      }
+
+      const [nHrms, nPool] = await Promise.all([
+        TransferRequest.find(nearHrmsFilter)
+          .populate('userId', 'name hrmsId mobile isVerified status')
+          .sort({ updatedAt: -1 })
+          .limit(10)
+          .maxTimeMS(5000)
+          .lean(),
+        CommunityPost.find(nearPoolFilter)
+          .sort({ postedAt: -1, createdAt: -1 })
+          .limit(24)
+          .maxTimeMS(5000)
+          .lean(),
+      ]);
+
+      const isStrictlyRelevantRouteNearby = (item: UnifiedListing): boolean => {
+        if (interpreted.direction !== 'route' || !interpreted.fromLocation || !interpreted.toLocation) {
+          return true;
+        }
+        // Allowed (A): Currently posted in exact target division (e.g. Kota leaving for elsewhere)
+        if (divisionMatchesLoc(item.division, interpreted.toLocation)) return true;
+        // Allowed (B): Currently posted near target (e.g. Ratlam/Jaipur) AND wants origin / nearby origin / origin zone open
+        const postedNearTo = Boolean(
+          interpreted.toLocation.division &&
+            item.division &&
+            areDivisionsNearby(interpreted.toLocation.division, item.division)
+        );
+        if (!postedNearTo) return false;
+        const wDivs = (item.wantedDivisions || []).filter((d) => d && d !== 'Unspecified');
+        const wantsFrom = wDivs.some((d) => divisionMatchesLoc(d, interpreted.fromLocation!));
+        const wantsNearFrom = Boolean(
+          interpreted.fromLocation.division &&
+            wDivs.some((d) => areDivisionsNearby(interpreted.fromLocation!.division, d))
+        );
+        const wantsFromZoneOpen =
+          wDivs.length === 0 &&
+          (item.wantedZones || []).some((z) => zoneMatchesLoc(z, interpreted.fromLocation!));
+        return wantsFrom || wantsNearFrom || wantsFromZoneOpen;
+      };
+
+      const seenNearIds = new Set<string>();
+      const combinedNearby: UnifiedListing[] = [];
+      for (const item of [
+        ...nHrms.map((r: any) => mapHrms(r, true)).filter((x): x is UnifiedListing => x !== null),
+        ...nPool.map((p: any) => mapPool(p, true)),
+      ]) {
+        if (!seenNearIds.has(item.id) && isStrictlyRelevantRouteNearby(item)) {
+          seenNearIds.add(item.id);
+          combinedNearby.push(item);
+        }
+      }
+
+      combinedNearby.sort((a, b) => {
+        const scoreDiff = (b.matchScore || 0) - (a.matchScore || 0);
+        if (scoreDiff !== 0) return scoreDiff;
+        if (a.isVerified !== b.isVerified) return a.isVerified ? -1 : 1;
+        return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+      });
+
+      const filteredNearby = interpreted.post
+        ? combinedNearby.filter(
+            (item) =>
+              evaluatePostCadreCompatibility(
+                {
+                  post: interpreted.post || undefined,
+                  department: interpreted.department || undefined,
+                  gradePay: interpreted.gradePay || undefined,
+                },
+                item
+              ).allowed
+          )
+        : combinedNearby;
+
+      nearbyItems = filteredNearby.slice(0, 12);
+      nearbyTotal = filteredNearby.length;
     }
-
-    combinedNearby.sort((a, b) => {
-      const scoreDiff = (b.matchScore || 0) - (a.matchScore || 0);
-      if (scoreDiff !== 0) return scoreDiff;
-      if (a.isVerified !== b.isVerified) return a.isVerified ? -1 : 1;
-      return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
-    });
-
-    const filteredNearby = interpreted.post
-      ? combinedNearby.filter(
-          (item) =>
-            evaluatePostCadreCompatibility(
-              {
-                post: interpreted.post || undefined,
-                department: interpreted.department || undefined,
-                gradePay: interpreted.gradePay || undefined,
-              },
-              item
-            ).allowed
-        )
-      : combinedNearby;
-
-    nearbyItems = filteredNearby.slice(0, 12);
-    nearbyTotal = interpreted.post
-      ? filteredNearby.length
-      : (nHrmsCount || 0) + (nPoolCount || 0) + conflictOverflow.length;
   }
 
   // Live 3-Way Chain Route Discovery (e.g. Bhavnagar -> Jaipur -> Kota/Ahmedabad -> Bhavnagar)
@@ -1474,7 +1637,15 @@ export async function executeSmartSearch(params: {
         legCFilter.gradePay = interpreted.gradePay;
       }
 
-      const [bHrms, bPool, cHrms, cPool] = await Promise.all([
+      const midFilter: Record<string, any> = { isActive: true };
+      if (interpreted.department && !allowCrossDeptQuery) {
+        midFilter.department = interpreted.department;
+      }
+      if (interpreted.gradePay) {
+        midFilter.gradePay = interpreted.gradePay;
+      }
+
+      const [bHrms, bPool, cHrms, cPool, mPool] = await Promise.all([
         TransferRequest.find(legBFilter)
           .populate('userId', 'name hrmsId mobile isVerified status')
           .sort({ updatedAt: -1 })
@@ -1495,6 +1666,11 @@ export async function executeSmartSearch(params: {
         CommunityPost.find(legCFilter)
           .sort({ confidence: -1, postedAt: -1 })
           .limit(60)
+          .maxTimeMS(4000)
+          .lean(),
+        CommunityPost.find(midFilter)
+          .sort({ confidence: -1, postedAt: -1 })
+          .limit(80)
           .maxTimeMS(4000)
           .lean(),
       ]);
@@ -1554,16 +1730,19 @@ export async function executeSmartSearch(params: {
         ...cPool.map(toChainNodePool),
       ];
 
+      const legMidPool: SmartChainNode[] = mPool.map(toChainNodePool);
+
       chainRoutes = computeSmartRouteChains({
         fromLocation: fromLoc,
         toLocation: toLoc,
         legBPool,
         legCPool,
+        legMidPool,
         department: interpreted.department,
         post: interpreted.post,
         gradePay: interpreted.gradePay,
         category: interpreted.category,
-        maxChains: 6,
+        maxChains: 8,
       });
     } catch {
       chainRoutes = [];

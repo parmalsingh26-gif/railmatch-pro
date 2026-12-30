@@ -29,7 +29,7 @@ import {
 import { isDbConnected } from '../config/db';
 import { cache } from '../services/cacheService';
 import { executeSmartSearch } from '../services/smartSearchService';
-import { triggerMatchingAlertsForListing } from '../services/alertService';
+import { runAutoMatchForUser, triggerBulkImportAutoMatch, triggerMatchingAlertsForListing, type ListingAlertCandidate } from '../services/alertService';
 import { ENV } from '../config/env';
 
 const router = express.Router();
@@ -291,6 +291,7 @@ router.post('/import', importLimiter, authenticateJWT, requireAdmin, requireDb, 
     }
 
     const insertOps: any[] = [];
+    const insertedCandidates: ListingAlertCandidate[] = [];
     const refreshOps: any[] = [];
     const batchSeenDedup = new Set<string>();
     const batchSeenHash = new Set<string>();
@@ -322,6 +323,18 @@ router.post('/import', importLimiter, authenticateJWT, requireAdmin, requireDb, 
 
       batchSeenDedup.add(n.dedupKey);
       batchSeenHash.add(n.contentHash);
+      insertedCandidates.push({
+        senderName: n.p.senderName.trim(),
+        zone: n.cleanZone,
+        division: n.div,
+        wantedZones: n.p.wantedZones || [],
+        wantedDivisions: n.p.wantedDivisions || [],
+        department: n.normDept,
+        post: n.p.post?.trim() || 'Unspecified',
+        gradePay: n.p.gradePay.trim(),
+        category: n.p.category || 'UR',
+        source: n.p.source,
+      });
       insertOps.push({
         updateOne: {
           filter: { contentHash: n.contentHash },
@@ -400,6 +413,10 @@ router.post('/import', importLimiter, authenticateJWT, requireAdmin, requireDb, 
     cache.invalidate('matches:');
     cache.invalidate('smart:');
     cache.invalidate('analytics:');
+
+    if (inserted > 0 && insertedCandidates.length > 0) {
+      triggerBulkImportAutoMatch(insertedCandidates).catch(() => {});
+    }
 
     return res.status(201).json({
       message: `Imported ${inserted} new listing(s). ${duplicatesSkipped} existing/duplicate(s) skipped${refreshed > 0 ? ` (${refreshed} refreshed)` : ''}.`,
@@ -1024,6 +1041,9 @@ router.post('/quick-post', quickPostLimiter, optionalAuth, requireDb, async (req
     cache.invalidate('sahayak:');
 
     triggerMatchingAlertsForListing({
+      listingId: savedListing?._id
+        ? `${req.user?.userId ? 'hrms' : 'pool'}-${String(savedListing._id)}`
+        : undefined,
       userId: req.user?.userId,
       senderName: name,
       zone,
@@ -1035,6 +1055,10 @@ router.post('/quick-post', quickPostLimiter, optionalAuth, requireDb, async (req
       gradePay,
       category,
     }).catch(() => {});
+
+    if (req.user?.userId) {
+      runAutoMatchForUser(req.user.userId, req.user.hrmsId).catch(() => {});
+    }
 
     const matchQuery = [
       division && division !== 'Unspecified' ? division : zone,
@@ -1153,7 +1177,23 @@ router.post('/telegram-webhook', async (req: Request, res: Response) => {
         },
         { upsert: true }
       );
-      if (result.upsertedCount) saved++;
+      if (result.upsertedCount) {
+        saved++;
+        const upId = (result as any)?.upsertedId?._id || (result as any)?.upsertedId;
+        triggerMatchingAlertsForListing({
+          listingId: upId ? `pool-${String(upId)}` : undefined,
+          senderName: p.senderName !== 'Group Member' ? p.senderName : sender || 'Telegram Member',
+          zone: p.zone,
+          division: p.division,
+          wantedZones: p.wantedZones,
+          wantedDivisions: p.wantedDivisions,
+          department: p.department,
+          post: p.post,
+          gradePay: p.gradePay,
+          category: p.category,
+          source: 'telegram',
+        }).catch(() => {});
+      }
     }
 
     if (saved > 0) {

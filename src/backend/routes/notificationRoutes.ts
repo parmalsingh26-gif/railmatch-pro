@@ -1,10 +1,46 @@
 import express, { Response } from 'express';
+import mongoose from 'mongoose';
 import { Notification } from '../models/Notification';
 import { User } from '../models/User';
+import { TransferRequest } from '../models/TransferRequest';
 import { authenticateJWT, requireOwnerOrAdmin, type AuthRequest } from '../middlewares/auth';
-import { handleDbFallbackError } from '../middlewares/security';
+import { handleDbFallbackError, requireDb } from '../middlewares/security';
+import { runAutoMatchForUser } from '../services/alertService';
 
 const router = express.Router();
+
+// POST /api/notifications/scan-now — On-demand Auto-Match Radar scan for signed-in user
+router.post('/scan-now', authenticateJWT, requireDb, async (req: AuthRequest, res: Response, next: any) => {
+  try {
+    const scan = await runAutoMatchForUser(req.user!.userId, req.user!.hrmsId);
+    const userObjId = new mongoose.Types.ObjectId(req.user!.userId);
+    const [notifications, unreadCount] = await Promise.all([
+      Notification.find({ userId: userObjId }).sort({ createdAt: -1 }).limit(50).lean(),
+      Notification.countDocuments({ userId: userObjId, isRead: false }),
+    ]);
+    return res.json({ ok: true, ...scan, notifications, unreadCount });
+  } catch (err: any) {
+    next(err);
+  }
+});
+
+// PATCH /api/notifications/auto-match-preference — Toggle Auto-Match Radar ON/OFF
+router.patch('/auto-match-preference', authenticateJWT, requireDb, async (req: AuthRequest, res: Response, next: any) => {
+  try {
+    const enabled = Boolean(req.body?.enabled);
+    const updated = await TransferRequest.findOneAndUpdate(
+      { userId: new mongoose.Types.ObjectId(req.user!.userId) },
+      { $set: { autoMatchEnabled: enabled } },
+      { new: true, sort: { updatedAt: -1 } }
+    ).lean();
+    if (!updated) {
+      return res.status(404).json({ message: 'No active transfer requirement found. Create one first!' });
+    }
+    return res.json({ ok: true, autoMatchEnabled: updated.autoMatchEnabled !== false });
+  } catch (err: any) {
+    next(err);
+  }
+});
 
 // GET /api/notifications/:hrmsId - strictly owner or admin
 router.get('/:hrmsId', authenticateJWT, requireOwnerOrAdmin('hrmsId'), async (req: AuthRequest, res: Response, next: any) => {

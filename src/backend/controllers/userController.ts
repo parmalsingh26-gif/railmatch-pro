@@ -6,7 +6,7 @@ import type { AuthRequest } from '../middlewares/auth';
 import { serializeUserSafe } from './authController';
 import { normalizeDepartment } from '../../data/railwayMasterData';
 import { cache } from '../services/cacheService';
-import { triggerMatchingAlertsForListing } from '../services/alertService';
+import { runAutoMatchForUser, triggerMatchingAlertsForListing } from '../services/alertService';
 
 export const getUserProfile = async (req: AuthRequest, res: Response, next: any) => {
   try {
@@ -89,6 +89,7 @@ export const updateUserProfile = async (req: AuthRequest, res: Response, next: a
 
     if (transferRequest && transferRequest.isActive) {
       triggerMatchingAlertsForListing({
+        listingId: `hrms-${transferRequest._id}`,
         userId: String(existingUser._id),
         senderName: user?.name || existingUser.name,
         zone: transferRequest.zone,
@@ -100,6 +101,9 @@ export const updateUserProfile = async (req: AuthRequest, res: Response, next: a
         gradePay: transferRequest.gradePay,
         category: transferRequest.category,
       }).catch(() => {});
+
+      // Re-scan matches + 3-way/4-way chains immediately after profile update
+      runAutoMatchForUser(String(existingUser._id), existingUser.hrmsId).catch(() => {});
     }
 
     return res.json({

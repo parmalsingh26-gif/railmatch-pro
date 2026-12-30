@@ -16,6 +16,8 @@ export interface ITransferRequest extends Document {
   isActive: boolean;
   transferStatus: 'active' | 'paused' | 'completed';
   completedAt?: Date | null;
+  autoMatchEnabled?: boolean;
+  lastAutoMatchedAt?: Date | null;
   currentStatus: {
     isPromoted: boolean;
     dateOfPromotion?: Date | null;
@@ -50,6 +52,8 @@ const transferRequestSchema = new Schema<ITransferRequest>(
       index: true,
     },
     completedAt: { type: Date, default: null },
+    autoMatchEnabled: { type: Boolean, default: true },
+    lastAutoMatchedAt: { type: Date, default: null },
     currentStatus: {
       isPromoted: { type: Boolean, default: false },
       dateOfPromotion: { type: Date, default: null },

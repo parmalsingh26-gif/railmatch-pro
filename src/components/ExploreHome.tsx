@@ -101,6 +101,9 @@ export default function ExploreHome({
   const [viewMode, setViewMode] = useState<'card' | 'row'>('card');
   const [qualityFilter, setQualityFilter] = useState<'all' | 'strong' | 'medium'>('all');
   const [selectedChainIdx, setSelectedChainIdx] = useState(0);
+  const [activeResultTab, setActiveResultTab] = useState<'direct' | 'chains' | 'nearby'>('direct');
+  const [chainTypeFilter, setChainTypeFilter] = useState<'all' | '3-way' | '4-way'>('all');
+  const [inlineOriginInput, setInlineOriginInput] = useState('');
   const [result, setResult] = useState<any>(null);
   const [extraExactItems, setExtraExactItems] = useState<TransferCardData[]>([]);
   const [currentPage, setCurrentPage] = useState(1);
@@ -177,7 +180,15 @@ export default function ExploreHome({
         qs.set('page', '1');
         const { ok, data } = await apiFetch(`/api/smart-search?${qs.toString()}`);
         if (reqId !== searchSeqRef.current) return;
-        if (ok && data) setResult(data);
+        if (ok && data) {
+          setResult(data);
+          setChainTypeFilter('all');
+          setSelectedChainIdx(0);
+          if ((data.exactItems?.length || 0) > 0) setActiveResultTab('direct');
+          else if ((data.chainRoutes?.length || 0) > 0) setActiveResultTab('chains');
+          else if ((data.nearbyItems?.length || 0) > 0) setActiveResultTab('nearby');
+          else setActiveResultTab('direct');
+        }
       } finally {
         if (reqId === searchSeqRef.current) setLoading(false);
       }
@@ -341,7 +352,13 @@ export default function ExploreHome({
     return allExactItems;
   }, [allExactItems, qualityFilter]);
   const chainRoutes: any[] = result?.chainRoutes || [];
-  const activeChain = chainRoutes[selectedChainIdx] || chainRoutes[0] || null;
+  const threeWayCount = chainRoutes.filter((c) => c.type === '3-way').length;
+  const fourWayCount = chainRoutes.filter((c) => c.type === '4-way').length;
+  const visibleChains = useMemo(() => {
+    if (chainTypeFilter === 'all') return chainRoutes;
+    return chainRoutes.filter((c) => c.type === chainTypeFilter);
+  }, [chainRoutes, chainTypeFilter]);
+  const activeChain = visibleChains[selectedChainIdx] || visibleChains[0] || null;
   const nearbyItems: TransferCardData[] = result?.nearbyItems || [];
   const strongCount = allExactItems.filter((x) => (x.matchScore || 0) >= 85 || x.matchTier === 'exact-swap').length;
   const mediumCount = allExactItems.filter((x) => ((x.matchScore || 0) >= 60 && (x.matchScore || 0) < 85) || x.matchTier === 'zone-match').length;
@@ -800,27 +817,32 @@ export default function ExploreHome({
           {/* Transfer Direction */}
           <div className="space-y-2">
             <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#5C625F] dark:text-[#98A29E]">
-              Transfer Direction
+              Search Mode
             </div>
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-col gap-1.5">
               {([
-                ['any', 'All'],
-                ['to', targetLabel ? `Want to Go to ${targetLabel}` : 'Want to Go (Posted There)'],
-                ['from', targetLabel ? `Posted in ${targetLabel}` : 'Posted There (Wanting In)'],
-              ] as const).map(([dir, label]) => (
-                <button
-                  key={dir}
-                  onClick={() => runSmartSearch(activeQuery, { direction: dir })}
-                  className={cn(
-                    'px-3 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer',
-                    directionOverride === dir
-                      ? 'bg-[#0A2E2E] text-[#FBF8F3] shadow-xs dark:bg-teal-500 dark:text-[#061D1D]'
-                      : 'glass-chip text-[#2A3331] dark:text-slate-200 hover:border-[#0D6B5E]/40'
-                  )}
-                >
-                  {label}
-                </button>
-              ))}
+                ['to', targetLabel ? `Going to ${targetLabel} (Posted there)` : 'Going to City (Posted there)'],
+                ['from', targetLabel ? `Posted in ${targetLabel} (Wanting in)` : 'Wanting to Come to City'],
+              ] as const).map(([dir, label]) => {
+                const isSelected =
+                  dir === 'to'
+                    ? directionOverride === 'to' || directionOverride === 'any'
+                    : directionOverride === 'from';
+                return (
+                  <button
+                    key={dir}
+                    onClick={() => runSmartSearch(activeQuery, { direction: dir })}
+                    className={cn(
+                      'w-full text-left px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer',
+                      isSelected
+                        ? 'bg-[#0A2E2E] text-[#FBF8F3] shadow-xs dark:bg-teal-500 dark:text-[#061D1D]'
+                        : 'glass-chip text-[#2A3331] dark:text-slate-200 hover:border-[#0D6B5E]/40'
+                    )}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -1038,286 +1060,550 @@ export default function ExploreHome({
             </div>
           </div>
 
-          {/* LIVE 3-WAY CHAIN ROUTES DISCOVERY (e.g. Bhavnagar → Jaipur → Bridge → Bhavnagar) */}
-          {activeChain && (
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+          {/* Clear Plain-Language Search Understanding Banner */}
+          {interpreted && (activeQuery || interpreted.targetLocation) && (
+            <div className="rounded-2xl bg-[#E4F2ED]/80 dark:bg-teal-950/35 border border-[#0D6B5E]/20 dark:border-teal-700/40 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5 text-xs text-[#0A2E2E] dark:text-teal-100 leading-relaxed">
+                <Compass size={16} className="text-[#C85A26] shrink-0 mt-0.5" />
                 <div>
-                  <h3 className="font-display text-xl font-semibold text-[#0A2E2E] dark:text-[#F4F1EA] flex items-center gap-2">
-                    <GitBranch size={18} className="text-emerald-600 dark:text-teal-400" />
-                    3-Way Chain Routes Found ({chainRoutes.length})
-                  </h3>
-                  <p className="text-xs text-[#5C625F] dark:text-[#98A29E] mt-0.5">
-                    No direct 1-to-1 needed — connect via an intermediate division so everyone reaches their target!
-                  </p>
+                  {interpreted.direction === 'route' && interpreted.fromLocation && interpreted.toLocation ? (
+                    <span>
+                      <strong>Route:</strong>{' '}
+                      {interpreted.fromLocation.division || interpreted.fromLocation.zone} →{' '}
+                      {interpreted.toLocation.division || interpreted.toLocation.zone} — Direct Swaps ({Number(result?.exactTotal || 0).toLocaleString('en-IN')}),{' '}
+                      3-Way &amp; 4-Way Chains ({chainRoutes.length}), aur Nearby/Leaving ({nearbyItems.length}) alag-alag tabs mein hain.
+                    </span>
+                  ) : interpreted.direction === 'from' && targetLabel ? (
+                    <span>
+                      <strong>Origin:</strong> {targetLabel} se — Yahan {targetLabel} aana chahne wale employees dikh rahe hain.
+                    </span>
+                  ) : targetLabel ? (
+                    <span>
+                      <strong>Target:</strong> {targetLabel} jana hai — Yahan <strong>{targetLabel} mein abhi posted</strong> (bahar aane wale) employees dikh rahe hain.
+                    </span>
+                  ) : (
+                    <span>{interpreted.summaryText}</span>
+                  )}
                 </div>
-                {chainRoutes.length > 1 && (
-                  <div className="flex flex-wrap gap-1.5">
-                    {chainRoutes.slice(0, 4).map((ch, idx) => (
+              </div>
+              {interpreted.direction !== 'route' && targetLabel && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (transferRequest?.division) {
+                      setSearchMode('route');
+                      setRouteFrom(transferRequest.division);
+                      setRouteTo(targetLabel);
+                      runSmartSearch('', { from: transferRequest.division, to: targetLabel, scroll: false });
+                    } else {
+                      setActiveResultTab('chains');
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-[#0A2E2E] text-[#FBF8F3] dark:bg-teal-500 dark:text-[#061D1D] text-[11px] font-bold shrink-0 cursor-pointer hover:opacity-90 transition-opacity"
+                >
+                  {transferRequest?.division
+                    ? `Find 3/4-Way from ${transferRequest.division}`
+                    : 'Find 3-Way / 4-Way Chains'}
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Segmented Zero-Confusion 3-Tab Result Bar */}
+          <div className="flex flex-wrap items-center gap-2 p-1.5 rounded-2xl glass-layer-1 border border-[#0A2E2E]/10 dark:border-white/10">
+            {[
+              {
+                id: 'direct' as const,
+                icon: CheckCircle2,
+                label:
+                  interpreted?.direction === 'route'
+                    ? 'Direct Swaps'
+                    : interpreted?.direction === 'from' && targetLabel
+                      ? `Wanting ${targetLabel}`
+                      : targetLabel
+                        ? `Posted in ${targetLabel}`
+                        : 'Direct Matches',
+                count: Number(result?.exactTotal ?? exactItems.length),
+                highlight: false,
+              },
+              {
+                id: 'chains' as const,
+                icon: GitBranch,
+                label: '3-Way & 4-Way Chains',
+                count: chainRoutes.length,
+                highlight: chainRoutes.length > 0,
+              },
+              {
+                id: 'nearby' as const,
+                icon: Radar,
+                label: interpreted?.direction === 'route' && targetLabel ? `Nearby & Leaving ${targetLabel}` : 'Nearby Divisions',
+                count: nearbyItems.length,
+                highlight: false,
+              },
+            ].map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeResultTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveResultTab(tab.id)}
+                  className={cn(
+                    'flex-1 min-w-[140px] flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-extrabold transition-all cursor-pointer',
+                    isActive
+                      ? 'bg-[#0A2E2E] text-[#FBF8F3] shadow-sm dark:bg-teal-500 dark:text-[#061D1D]'
+                      : tab.highlight
+                        ? 'bg-emerald-50 text-emerald-900 border border-emerald-200 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-200 dark:border-emerald-700/60'
+                        : 'text-[#44504E] dark:text-slate-300 hover:bg-white/70 dark:hover:bg-white/10'
+                  )}
+                >
+                  <Icon size={14} className="shrink-0" />
+                  <span className="truncate">{tab.label}</span>
+                  <span
+                    className={cn(
+                      'font-mono text-[10px] font-extrabold px-2 py-0.5 rounded-full tabular-nums',
+                      isActive
+                        ? 'bg-white/20 text-white dark:bg-[#061D1D]/20 dark:text-[#061D1D]'
+                        : tab.highlight
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-[#0A2E2E]/10 text-[#0A2E2E] dark:bg-white/10 dark:text-slate-200'
+                    )}
+                  >
+                    {tab.count.toLocaleString('en-IN')}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* ─── TAB 1: DIRECT MATCHES ─── */}
+          {activeResultTab === 'direct' && (
+            <div className="space-y-4">
+              {allExactItems.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {([
+                    ['all', `All (${allExactItems.length})`, ''],
+                    ['strong', `Strong Match (${strongCount})`, 'bg-emerald-500'],
+                    ['medium', `Good / Zone (${mediumCount})`, 'bg-amber-400'],
+                  ] as const).map(([key, label, dot]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setQualityFilter(key)}
+                      className={cn(
+                        'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold border transition-colors cursor-pointer',
+                        qualityFilter === key
+                          ? 'bg-[#0A2E2E] text-white border-[#0A2E2E] dark:bg-teal-500 dark:text-[#061D1D]'
+                          : 'glass-chip text-[#2A3331] dark:text-slate-200 hover:border-[#0D6B5E]/35'
+                      )}
+                    >
+                      {dot && <span className={cn('w-2 h-2 rounded-full', dot)} />}
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {loading ? (
+                <div
+                  className={cn(
+                    viewMode === 'card'
+                      ? 'grid grid-cols-1 md:grid-cols-2 gap-4'
+                      : 'space-y-3'
+                  )}
+                >
+                  {[1, 2, 3, 4].map((n) => (
+                    <div
+                      key={n}
+                      className={cn(
+                        'rounded-[22px] glass-porcelain animate-pulse',
+                        viewMode === 'card' ? 'h-60' : 'h-24'
+                      )}
+                    />
+                  ))}
+                </div>
+              ) : exactItems.length === 0 ? (
+                <SpotlightCard className="py-14 px-6 text-center space-y-3">
+                  <Users size={36} className="mx-auto text-[#9CA39F]" />
+                  <p className="font-bold text-[#0A2E2E] dark:text-[#F4F1EA] text-sm">
+                    {result?.source === 'offline'
+                      ? 'Live directory is currently syncing — please check back shortly.'
+                      : chainRoutes.length > 0
+                        ? `No direct 1-to-1 swap yet — ${chainRoutes.length} connected 3-Way / 4-Way Chain Route(s) found!`
+                        : 'No direct matching listings found for this route.'}
+                  </p>
+                  <p className="text-xs text-[#5C625F] dark:text-[#98A29E] max-w-md mx-auto">
+                    {chainRoutes.length > 0
+                      ? 'Switch to the 3-Way & 4-Way Chains tab to connect through intermediate divisions.'
+                      : 'Try checking the 3-Way & 4-Way Chains tab or Nearby & Leaving tab to widen your options.'}
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                    {chainRoutes.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveResultTab('chains')}
+                        className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <GitBranch size={13} /> View {chainRoutes.length} Chain Routes
+                      </button>
+                    )}
+                    {nearbyItems.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveResultTab('nearby')}
+                        className="glass-chip px-4 py-2 rounded-xl text-xs font-bold text-[#0A2E2E] dark:text-teal-300 cursor-pointer"
+                      >
+                        View Nearby &amp; Leaving ({nearbyItems.length})
+                      </button>
+                    )}
+                  </div>
+                </SpotlightCard>
+              ) : (
+                <div className="space-y-4">
+                  <div
+                    className={cn(
+                      viewMode === 'card'
+                        ? 'grid grid-cols-1 md:grid-cols-2 gap-4'
+                        : 'space-y-3'
+                    )}
+                  >
+                    {exactItems.map((item, idx) => (
+                      <TransferCard
+                        key={item.id}
+                        item={item}
+                        variant={viewMode}
+                        index={idx}
+                        isLoggedIn={Boolean(user)}
+                        onUnlock={() =>
+                          onRequireAuth(
+                            'register',
+                            'Sign in or register free to view contact details and send connection requests.'
+                          )
+                        }
+                        onConnect={() => handleConnectHrms(item)}
+                        onSharePoster={handleSharePoster}
+                        onReport={handleReportListing}
+                        onDraftAnnexure={onDraftAnnexure}
+                        onCopyLink={handleCopyListingLink}
+                      />
+                    ))}
+                  </div>
+                  {result?.hasMore && (
+                    <div className="flex justify-center pt-2">
+                      <button
+                        type="button"
+                        onClick={handleLoadMore}
+                        disabled={loadingMore}
+                        className="glass-chip px-6 py-2.5 rounded-xl text-xs font-bold text-[#0A2E2E] dark:text-teal-300 hover:bg-white transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        {loadingMore
+                          ? 'Loading more…'
+                          : `Load More Listings (${exactItems.length} of ${Number(result?.exactTotal || exactItems.length).toLocaleString('en-IN')})`}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ─── TAB 2: DEDICATED 3-WAY & 4-WAY CHAINS ─── */}
+          {activeResultTab === 'chains' && (
+            <div className="space-y-4">
+              {chainRoutes.length > 0 && activeChain ? (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {([
+                        ['all', `All (${chainRoutes.length})`],
+                        ['3-way', `3-Way (${threeWayCount})`],
+                        ['4-way', `4-Way (${fourWayCount})`],
+                      ] as const).map(([key, label]) => (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => {
+                            setChainTypeFilter(key);
+                            setSelectedChainIdx(0);
+                          }}
+                          className={cn(
+                            'px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer',
+                            chainTypeFilter === key
+                              ? 'bg-[#0A2E2E] text-white border-[#0A2E2E] dark:bg-teal-500 dark:text-[#061D1D]'
+                              : 'glass-chip text-[#2A3331] dark:text-slate-200'
+                          )}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    <span className="text-[11px] font-medium text-[#5C625F] dark:text-[#98A29E]">
+                      Click any route below to view its loop map &amp; partner contacts
+                    </span>
+                  </div>
+
+                  {/* Chain selector chips */}
+                  <div className="flex flex-wrap gap-2">
+                    {visibleChains.map((ch, idx) => (
                       <button
                         key={ch.id}
                         type="button"
                         onClick={() => setSelectedChainIdx(idx)}
                         className={cn(
-                          'px-2.5 py-1 rounded-lg text-[11px] font-bold font-mono border cursor-pointer transition-colors',
-                          selectedChainIdx === idx
+                          'px-3 py-1.5 rounded-xl text-[11px] font-bold font-mono border cursor-pointer transition-colors',
+                          activeChain.id === ch.id
                             ? 'bg-[#0A2E2E] text-white border-[#0A2E2E] dark:bg-teal-500 dark:text-[#061D1D]'
                             : ch.quality === 'high'
                               ? 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300'
                               : 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300'
                         )}
                       >
-                        via {ch.bridgeLabel} ({ch.matchScore}%)
+                        {ch.type === '4-way' ? '4-Way' : '3-Way'} via {ch.bridgeLabel} • {ch.matchScore}%
                       </button>
                     ))}
                   </div>
-                )}
-              </div>
 
-              <ChainConnectionMap
-                cycle={activeChain.cycle}
-                type="3-way"
-                matchScore={activeChain.matchScore}
-                legQualities={activeChain.legQualities}
-              />
-
-              {activeChain.categoryWarning && (
-                <div className="flex items-center gap-2 text-xs font-semibold text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl px-3.5 py-2">
-                  <AlertTriangle size={14} /> {activeChain.categoryWarning}
-                </div>
-              )}
-
-              {/* Quick Partner Actions inside the active 3-way chain */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {activeChain.cycle
-                  .filter((node: any) => node.listingType !== 'you')
-                  .map((partner: any, pIdx: number) => {
-                    const mob = user && !partner.phoneLocked ? cleanIndianMobile(partner.contactMobile) : null;
-                    const waUrl = mob
-                      ? buildWhatsAppTransferUrl(
-                          { ...partner, contactMobile: mob },
-                          user
-                            ? {
-                                name: user.name,
-                                division: transferRequest?.division,
-                                zone: transferRequest?.zone,
-                                post: transferRequest?.post,
-                                gradePay: transferRequest?.gradePay,
-                              }
-                            : null
-                        )
-                      : null;
-                    const partnerCardData: TransferCardData = {
-                      id: String(partner.id || '').replace(/^(pool|reg)-/, ''),
-                      listingType: partner.listingType === 'hrms' ? 'hrms' : 'pool',
-                      badgeLabel: partner.isVerified ? 'Verified' : 'Active',
-                      name: partner.name,
-                      hrmsId: partner.hrmsId,
-                      zone: partner.zone,
-                      division: partner.division,
-                      station: partner.station || 'Unspecified',
-                      department: partner.department,
-                      post: partner.post || 'Unspecified',
-                      gradePay: String(partner.gradePay),
-                      category: partner.category || 'UR',
-                      wantedZones: partner.wantedZones || [],
-                      wantedDivisions: partner.wantedDivisions || [],
-                      contactMobile: mob || undefined,
-                    };
-
-                    return (
-                      <SpotlightCard key={partner.id} className="rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                        <div className="min-w-0">
-                          <div className="text-xs font-bold text-[#0A2E2E] dark:text-[#F4F1EA] truncate flex items-center gap-1.5">
-                            <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[#E4F2ED] text-[#0A2E2E] dark:bg-teal-950 dark:text-teal-300">
-                              Partner {pIdx + 1}
-                            </span>
-                            <span className="truncate">{partner.name}</span>
-                          </div>
-                          <div className="text-[11px] text-[#5C625F] dark:text-[#98A29E] truncate mt-0.5">
-                            {partner.division} ({getZoneCode(partner.zone)}) • {partner.post || partner.department} • GP ₹{partner.gradePay}
-                          </div>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                          {onDraftAnnexure && (
-                            <button
-                              type="button"
-                              onClick={() => onDraftAnnexure(partnerCardData)}
-                              className="glass-chip p-1.5 rounded-xl text-[#C85A26] hover:bg-orange-50 transition-colors cursor-pointer"
-                              title="Draft Joint Annexure-A PDF"
-                              aria-label="Draft Annexure-A PDF"
-                            >
-                              <FileCheck2 size={13} />
-                            </button>
-                          )}
-                          {!user ? (
-                            <button
-                              onClick={() => onRequireAuth('register', 'Create your free account to unlock chain partner contacts.')}
-                              className="px-3 py-1.5 rounded-xl bg-[#0A2E2E] text-white text-[11px] font-bold flex items-center gap-1 shrink-0 cursor-pointer"
-                            >
-                              <Lock size={11} /> Unlock
-                            </button>
-                          ) : partner.listingType === 'hrms' ? (
-                            <button
-                              onClick={() => handleConnectHrms(partner)}
-                              className="px-3 py-1.5 rounded-xl bg-[#0A2E2E] text-white text-[11px] font-bold flex items-center gap-1 shrink-0 cursor-pointer"
-                            >
-                              Connect <ArrowRight size={11} />
-                            </button>
-                          ) : mob ? (
-                            <>
-                              <a
-                                href={`tel:+91${mob}`}
-                                className="px-2.5 py-1.5 rounded-xl bg-[#0D6B5E] hover:bg-[#0A574D] text-white text-[11px] font-bold font-mono flex items-center gap-1 shrink-0"
-                                title={`Call ${mob}`}
-                              >
-                                <Phone size={11} /> Call
-                              </a>
-                              {waUrl && (
-                                <a
-                                  href={waUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center gap-1 shrink-0"
-                                  title="Chat on WhatsApp"
-                                >
-                                  <MessageCircle size={11} /> WhatsApp
-                                </a>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => copyTextWithToast(mob, 'Mobile number')}
-                                className="glass-chip p-1.5 rounded-xl text-[#0A2E2E] dark:text-teal-200 hover:bg-white cursor-pointer"
-                                title={`Copy ${mob}`}
-                                aria-label="Copy mobile number"
-                              >
-                                <Copy size={12} />
-                              </button>
-                            </>
-                          ) : (
-                            <span className="text-[11px] font-semibold text-[#5C625F] shrink-0">Listed</span>
-                          )}
-                        </div>
-                      </SpotlightCard>
-                    );
-                  })}
-              </div>
-            </div>
-          )}
-
-          {/* Color-Coded Match Quality Filter Pills */}
-          {allExactItems.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2">
-              {([
-                ['all', `All (${allExactItems.length})`, ''],
-                ['strong', `Strong Match (${strongCount})`, 'bg-emerald-500'],
-                ['medium', `Good / Zone (${mediumCount})`, 'bg-amber-400'],
-              ] as const).map(([key, label, dot]) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setQualityFilter(key)}
-                  className={cn(
-                    'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold border transition-colors cursor-pointer',
-                    qualityFilter === key
-                      ? 'bg-[#0A2E2E] text-white border-[#0A2E2E] dark:bg-teal-500 dark:text-[#061D1D]'
-                      : 'glass-chip text-[#2A3331] dark:text-slate-200 hover:border-[#0D6B5E]/35'
-                  )}
-                >
-                  {dot && <span className={cn('w-2 h-2 rounded-full', dot)} />}
-                  {label}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {/* Transfer Cards / Rows (No FLIP popLayout -> instantaneous filter/search) */}
-          {loading ? (
-            <div
-              className={cn(
-                viewMode === 'card'
-                  ? 'grid grid-cols-1 md:grid-cols-2 gap-4'
-                  : 'space-y-3'
-              )}
-            >
-              {[1, 2, 3, 4].map((n) => (
-                <div
-                  key={n}
-                  className={cn(
-                    'rounded-[22px] glass-porcelain animate-pulse',
-                    viewMode === 'card' ? 'h-52' : 'h-20'
-                  )}
-                />
-              ))}
-            </div>
-          ) : exactItems.length === 0 ? (
-            <SpotlightCard className="py-16 px-6 text-center space-y-2">
-              <Users size={36} className="mx-auto text-[#9CA39F]" />
-              <p className="font-bold text-[#0A2E2E] dark:text-[#F4F1EA] text-sm">
-                {result?.source === 'offline'
-                  ? 'Live directory is currently syncing — please check back shortly.'
-                  : activeChain
-                    ? 'No direct 1-to-1 swap yet — check the 3-Way Chain Route above!'
-                    : 'No exact listings matched this filter.'}
-              </p>
-              <p className="text-xs text-[#5C625F] dark:text-[#98A29E] max-w-md mx-auto">
-                Try clicking a nearby division in the left panel, switching to the From → To Route bar, or checking the 3-Way Chain Routes above.
-              </p>
-            </SpotlightCard>
-          ) : (
-            <div className="space-y-4">
-              <div
-                className={cn(
-                  viewMode === 'card'
-                    ? 'grid grid-cols-1 md:grid-cols-2 gap-4'
-                    : 'space-y-3'
-                )}
-              >
-                {exactItems.map((item, idx) => (
-                  <TransferCard
-                    key={item.id}
-                    item={item}
-                    variant={viewMode}
-                    index={idx}
-                    isLoggedIn={Boolean(user)}
-                    onUnlock={() =>
-                      onRequireAuth(
-                        'register',
-                        'Sign in or register free to view contact details and send connection requests.'
-                      )
-                    }
-                    onConnect={() => handleConnectHrms(item)}
-                    onSharePoster={handleSharePoster}
-                    onReport={handleReportListing}
-                    onDraftAnnexure={onDraftAnnexure}
-                    onCopyLink={handleCopyListingLink}
+                  {/* Visual Loop Map */}
+                  <ChainConnectionMap
+                    cycle={activeChain.cycle}
+                    type={activeChain.type}
+                    matchScore={activeChain.matchScore}
+                    legQualities={activeChain.legQualities}
                   />
-                ))}
-              </div>
-              {result?.hasMore && (
-                <div className="flex justify-center pt-2">
-                  <button
-                    type="button"
-                    onClick={handleLoadMore}
-                    disabled={loadingMore}
-                    className="glass-chip px-6 py-2.5 rounded-xl text-xs font-bold text-[#0A2E2E] dark:text-teal-300 hover:bg-white transition-colors cursor-pointer disabled:opacity-50"
+
+                  {/* Step-by-Step Plain-Language Flow Strip */}
+                  <div className="rounded-2xl bg-[#F7F2EA]/85 dark:bg-white/[0.04] border border-[#0A2E2E]/10 dark:border-white/10 p-4 space-y-2.5">
+                    <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#0D6B5E] dark:text-teal-300">
+                      Step-by-Step Chain Flow ({activeChain.type === '4-way' ? '4 Employees Loop' : '3 Employees Loop'})
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                      {activeChain.cycle.map((node: any, idx: number) => {
+                        const nextNode = activeChain.cycle[(idx + 1) % activeChain.cycle.length];
+                        return (
+                          <div
+                            key={`${node.id}-${idx}`}
+                            className="rounded-xl bg-white dark:bg-[#141F1F] border border-[#0A2E2E]/8 dark:border-white/10 p-3 text-xs space-y-1"
+                          >
+                            <div className="font-mono text-[9.5px] font-bold text-[#C85A26] dark:text-amber-400">
+                              STEP {idx + 1} • {node.listingType === 'you' ? 'YOU' : `PARTNER ${idx}`}
+                            </div>
+                            <div className="font-bold text-[#0A2E2E] dark:text-white truncate">
+                              {node.name}
+                            </div>
+                            <div className="text-[11px] font-semibold text-[#3D4B49] dark:text-slate-300 flex items-center gap-1 flex-wrap">
+                              <span>{node.division}</span>
+                              <ArrowRight size={11} className="text-[#0D6B5E] shrink-0" />
+                              <span className="text-[#0D6B5E] dark:text-teal-300">{nextNode.division}</span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {activeChain.categoryWarning && (
+                    <div className="flex items-center gap-2 text-xs font-semibold text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl px-3.5 py-2">
+                      <AlertTriangle size={14} /> {activeChain.categoryWarning}
+                    </div>
+                  )}
+
+                  {/* Partner Contact Cards inside active 3-way / 4-way chain */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {activeChain.cycle
+                      .filter((node: any) => node.listingType !== 'you')
+                      .map((partner: any, pIdx: number) => {
+                        const nextIdx = (pIdx + 2) % activeChain.cycle.length;
+                        const destDiv = activeChain.cycle[nextIdx]?.division || partner.wantedDivisions?.[0] || partner.wantedZones?.[0] || 'Target';
+                        const mob = user && !partner.phoneLocked ? cleanIndianMobile(partner.contactMobile) : null;
+                        const waUrl = mob
+                          ? buildWhatsAppTransferUrl(
+                              { ...partner, contactMobile: mob },
+                              user
+                                ? {
+                                    name: user.name,
+                                    division: transferRequest?.division,
+                                    zone: transferRequest?.zone,
+                                    post: transferRequest?.post,
+                                    gradePay: transferRequest?.gradePay,
+                                  }
+                                : null
+                            )
+                          : null;
+                        const partnerCardData: TransferCardData = {
+                          id: String(partner.id || '').replace(/^(pool|reg)-/, ''),
+                          listingType: partner.listingType === 'hrms' ? 'hrms' : 'pool',
+                          badgeLabel: partner.isVerified ? 'Verified' : 'Active',
+                          name: partner.name,
+                          hrmsId: partner.hrmsId,
+                          zone: partner.zone,
+                          division: partner.division,
+                          station: partner.station || 'Unspecified',
+                          department: partner.department,
+                          post: partner.post || 'Unspecified',
+                          gradePay: String(partner.gradePay),
+                          category: partner.category || 'UR',
+                          wantedZones: partner.wantedZones || [],
+                          wantedDivisions: partner.wantedDivisions || [],
+                          contactMobile: mob || undefined,
+                        };
+
+                        return (
+                          <SpotlightCard key={partner.id} className="rounded-2xl p-4 space-y-3">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="text-sm font-bold text-[#0A2E2E] dark:text-[#F4F1EA] flex items-center gap-1.5 flex-wrap">
+                                  <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-[#E4F2ED] text-[#0A2E2E] dark:bg-teal-950 dark:text-teal-300">
+                                    Partner {pIdx + 1}
+                                  </span>
+                                  <span className="truncate">{partner.name}</span>
+                                </div>
+                                <div className="text-xs font-semibold text-[#141C1B]/85 dark:text-slate-200 mt-1">
+                                  Posted: <strong>{partner.division}</strong> ({getZoneCode(partner.zone)}) → Wants: <strong className="text-[#0D6B5E] dark:text-teal-300">{destDiv}</strong>
+                                </div>
+                                <div className="text-[11px] text-[#5C625F] dark:text-[#98A29E] mt-0.5">
+                                  {partner.post || partner.department} • GP ₹{partner.gradePay} • {partner.category || 'UR'}
+                                </div>
+                              </div>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[#0A2E2E]/8 dark:border-white/10">
+                              {onDraftAnnexure && (
+                                <button
+                                  type="button"
+                                  onClick={() => onDraftAnnexure(partnerCardData)}
+                                  className="glass-chip px-2.5 py-1.5 rounded-xl text-[#C85A26] hover:bg-orange-50 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                  title="Draft Joint Annexure-A PDF"
+                                >
+                                  <FileCheck2 size={13} /> PDF
+                                </button>
+                              )}
+                              {!user ? (
+                                <button
+                                  onClick={() => onRequireAuth('register', 'Create your free account to unlock chain partner contacts.')}
+                                  className="px-3 py-1.5 rounded-xl bg-[#0A2E2E] text-white text-[11px] font-bold flex items-center gap-1 shrink-0 cursor-pointer"
+                                >
+                                  <Lock size={11} /> Unlock Contact
+                                </button>
+                              ) : partner.listingType === 'hrms' ? (
+                                <button
+                                  onClick={() => handleConnectHrms(partner)}
+                                  className="px-3 py-1.5 rounded-xl bg-[#0A2E2E] text-white text-[11px] font-bold flex items-center gap-1 shrink-0 cursor-pointer"
+                                >
+                                  Connect <ArrowRight size={11} />
+                                </button>
+                              ) : mob ? (
+                                <>
+                                  <a
+                                    href={`tel:+91${mob}`}
+                                    className="px-2.5 py-1.5 rounded-xl bg-[#0D6B5E] hover:bg-[#0A574D] text-white text-[11px] font-bold font-mono flex items-center gap-1 shrink-0"
+                                    title={`Call ${mob}`}
+                                  >
+                                    <Phone size={11} /> Call
+                                  </a>
+                                  {waUrl && (
+                                    <a
+                                      href={waUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center gap-1 shrink-0"
+                                      title="Chat on WhatsApp"
+                                    >
+                                      <MessageCircle size={11} /> WhatsApp
+                                    </a>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => copyTextWithToast(mob, 'Mobile number')}
+                                    className="glass-chip p-1.5 rounded-xl text-[#0A2E2E] dark:text-teal-200 hover:bg-white cursor-pointer"
+                                    title={`Copy ${mob}`}
+                                    aria-label="Copy mobile number"
+                                  >
+                                    <Copy size={12} />
+                                  </button>
+                                </>
+                              ) : (
+                                <span className="text-[11px] font-semibold text-[#5C625F] shrink-0">Listed</span>
+                              )}
+                            </div>
+                          </SpotlightCard>
+                        );
+                      })}
+                  </div>
+                </>
+              ) : interpreted?.direction !== 'route' ? (
+                <SpotlightCard className="p-6 sm:p-8 text-center space-y-4">
+                  <GitBranch size={36} className="mx-auto text-[#0D6B5E] dark:text-teal-400" />
+                  <div className="space-y-1">
+                    <h3 className="font-display text-xl font-semibold text-[#0A2E2E] dark:text-white">
+                      Enter Your Current Posting to Find 3-Way &amp; 4-Way Chains
+                    </h3>
+                    <p className="text-xs text-[#5C625F] dark:text-[#98A29E] max-w-md mx-auto">
+                      You searched for {targetLabel || 'a destination'}. Tell us where you are currently posted (e.g. Bhavnagar) so we can connect a closed loop back to your division!
+                    </p>
+                  </div>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const orig = inlineOriginInput.trim() || transferRequest?.division || '';
+                      if (!orig || !targetLabel) return;
+                      setSearchMode('route');
+                      setRouteFrom(orig);
+                      setRouteTo(targetLabel);
+                      runSmartSearch('', { from: orig, to: targetLabel, scroll: false });
+                    }}
+                    className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2 max-w-md mx-auto"
                   >
-                    {loadingMore
-                      ? 'Loading more…'
-                      : `Load More Listings (${exactItems.length} of ${Number(result?.exactTotal || exactItems.length).toLocaleString('en-IN')})`}
-                  </button>
-                </div>
+                    <input
+                      type="text"
+                      value={inlineOriginInput}
+                      onChange={(e) => setInlineOriginInput(e.target.value)}
+                      placeholder={transferRequest?.division ? `e.g. ${transferRequest.division}` : 'Your current station/division (e.g. Bhavnagar)'}
+                      className="flex-1 rounded-xl border border-[#0A2E2E]/15 dark:border-white/15 bg-white dark:bg-[#141F1F] px-3.5 py-2.5 text-xs font-semibold outline-none focus:border-[#0D6B5E]"
+                    />
+                    <button
+                      type="submit"
+                      className="px-4 py-2.5 rounded-xl bg-[#0A2E2E] text-white dark:bg-teal-500 dark:text-[#061D1D] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+                    >
+                      Find 3-Way &amp; 4-Way Chains <ArrowRight size={13} />
+                    </button>
+                  </form>
+                </SpotlightCard>
+              ) : (
+                <SpotlightCard className="p-8 text-center space-y-3">
+                  <GitBranch size={34} className="mx-auto text-[#9CA39F]" />
+                  <p className="font-bold text-[#0A2E2E] dark:text-white text-sm">
+                    No closed 3-way or 4-way loop found for this exact route &amp; Grade Pay yet.
+                  </p>
+                  <p className="text-xs text-[#5C625F] dark:text-[#98A29E] max-w-md mx-auto">
+                    Try removing any strict post/category filter, check the Nearby &amp; Leaving tab, or post your transfer request so new employees can close your chain.
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                    {nearbyItems.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveResultTab('nearby')}
+                        className="glass-chip px-4 py-2 rounded-xl text-xs font-bold text-[#0A2E2E] dark:text-teal-300 cursor-pointer"
+                      >
+                        Check Nearby &amp; Leaving ({nearbyItems.length})
+                      </button>
+                    )}
+                    {onOpenQuickPost && (
+                      <button
+                        type="button"
+                        onClick={onOpenQuickPost}
+                        className="px-4 py-2 rounded-xl bg-[#C85A26] text-white text-xs font-bold cursor-pointer"
+                      >
+                        Post Your Transfer
+                      </button>
+                    )}
+                  </div>
+                </SpotlightCard>
               )}
             </div>
           )}
 
-          {/* Nearby Divisions & Corridors */}
-          {(nearbyDivisions.length > 0 || nearbyItems.length > 0) && (
-            <div className="pt-4 space-y-4">
-              <h3 className="font-display text-xl font-semibold tracking-tight text-[#0A2E2E] dark:text-[#F4F1EA]">
-                Nearby Divisions &amp; Corridors
-              </h3>
-
+          {/* ─── TAB 3: NEARBY & LEAVING TARGET ─── */}
+          {activeResultTab === 'nearby' && (
+            <div className="space-y-4">
               {nearbyDivisions.length > 0 && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {nearbyDivisions.slice(0, 4).map((nd) => (
@@ -1348,7 +1634,7 @@ export default function ExploreHome({
                 </div>
               )}
 
-              {nearbyItems.length > 0 && (
+              {nearbyItems.length > 0 ? (
                 <div
                   className={cn(
                     viewMode === 'card'
@@ -1377,6 +1663,16 @@ export default function ExploreHome({
                     />
                   ))}
                 </div>
+              ) : (
+                <SpotlightCard className="py-12 px-6 text-center space-y-2">
+                  <Radar size={32} className="mx-auto text-[#9CA39F]" />
+                  <p className="font-bold text-[#0A2E2E] dark:text-white text-sm">
+                    No additional nearby or leaving listings found.
+                  </p>
+                  <p className="text-xs text-[#5C625F] dark:text-[#98A29E]">
+                    Check the Direct Matches or 3-Way &amp; 4-Way Chains tabs above.
+                  </p>
+                </SpotlightCard>
               )}
             </div>
           )}
