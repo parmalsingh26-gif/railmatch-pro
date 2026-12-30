@@ -1,6 +1,7 @@
 import { GoogleGenAI } from '@google/genai';
 import {
   DIVISION_TO_ZONE,
+  SPECIAL_RAILWAY_UNITS,
   ZONE_ALIASES,
   findZoneByDivision,
   normalizeDepartment,
@@ -33,19 +34,23 @@ function normalizeZoneName(raw?: string, fallbackDiv?: string): string {
   const s = String(raw || '').trim();
   if (s) {
     const low = s.toLowerCase();
+    if (SPECIAL_RAILWAY_UNITS[low]) return SPECIAL_RAILWAY_UNITS[low];
     if (ZONE_ALIASES[low]) return ZONE_ALIASES[low];
-    // Partial match against known zone names
     for (const [alias, fullName] of Object.entries(ZONE_ALIASES)) {
       if (alias.length >= 3 && (low === fullName.toLowerCase() || low.includes(fullName.toLowerCase()))) {
         return fullName;
       }
+    }
+    // Preserve clean custom unit / zone name explicitly returned by Gemini
+    if (s.length >= 3 && !['none', 'unspecified', 'n/a', 'unknown'].includes(low)) {
+      return s.slice(0, 60);
     }
   }
   if (fallbackDiv) {
     const divInfo = findZoneByDivision(fallbackDiv) || DIVISION_TO_ZONE[fallbackDiv.toLowerCase()];
     if (divInfo?.zone) return divInfo.zone;
   }
-  return s || 'None';
+  return 'None';
 }
 
 function normalizeDivisionName(raw?: string): string {
@@ -128,11 +133,17 @@ export function normalizeGeminiTransferItem(
   // Must have at least a current zone OR a wanted zone to be a valid transfer post
   if ((zone === 'None' || zone === 'Unspecified') && wantedZones.length === 0) return null;
 
-  const postResolved = resolvePostAndDepartment(`${String(item.post || '')} ${candidate.text}`);
+  const rawPost = String(item.post || '').trim();
+  const postResolved = resolvePostAndDepartment(`${rawPost} ${candidate.text}`);
+  const rawDept = String(item.department || '').trim();
   const department = normalizeDepartment(
-    String(item.department || postResolved?.department || 'Operating (Traffic)')
+    rawDept || postResolved?.department || 'Operating (Traffic)'
   );
-  const post = String(item.post || postResolved?.post || 'Unspecified').trim().slice(0, 80) || 'Unspecified';
+  // Preserve explicit custom post name from Gemini instead of replacing with Unspecified
+  const cleanGeminiPost = rawPost && !['unspecified', 'n/a', 'unknown'].includes(rawPost.toLowerCase())
+    ? rawPost.slice(0, 80)
+    : '';
+  const post = postResolved?.post || cleanGeminiPost || 'Unspecified';
 
   const rawGp = String(item.gradePay || postResolved?.defaultGradePay || '1800').replace(/\D/g, '');
   const gradePay = VALID_GPS.has(rawGp) ? rawGp : postResolved?.defaultGradePay || '1800';
@@ -144,8 +155,9 @@ export function normalizeGeminiTransferItem(
   const rawHrms = String(item.hrmsId || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
   const hrmsId = rawHrms.length >= 5 ? rawHrms : undefined;
 
-  const station = String(item.station || 'Unspecified').trim().toUpperCase().slice(0, 60) || 'UNSPECIFIED';
-  const normalizedStation = station === 'UNSPECIFIED' ? 'Unspecified' : station;
+  const rawStn = String(item.station || '').trim().slice(0, 60);
+  const normalizedStation =
+    !rawStn || ['unspecified', 'n/a', 'unknown'].includes(rawStn.toLowerCase()) ? 'Unspecified' : rawStn;
   const wantedStations: string[] = Array.isArray(item.wantedStations)
     ? Array.from(
         new Set(
@@ -222,10 +234,24 @@ function buildGeminiBatchPrompt(batch: AmbiguousCandidate[]): string {
 
   return `You are a precision data extractor for Indian Railways Mutual Transfer group chats (WhatsApp/Telegram, Hindi/Hinglish/English, years 2020 to present).
 
-TASK:
-1. STRICTLY FILTER OUT non-transfer messages: greetings (Good Morning/Night, Diwali/Holi), jokes, coaching/job ads, exam/RRB news, YouTube links, politics, mutual fund spam, polls, media captions, general chat.
-2. EXTRACT ONLY genuine Indian Railways employee mutual transfer requests (even if written casually in Hinglish like "bhai mera bhavnagar se jaipur jana hai alp 1900 mob 98...").
-3. Return ONLY a JSON object with this exact shape (no markdown fences):
+STRICT EXTRACTION RULES:
+1. FILTER OUT non-transfer noise (greetings, jokes, coaching/job ads, news, polls, YouTube links, general chat).
+2. EXTRACT ONLY genuine employee mutual transfer requests — even with emojis (👉, 👤, 📋), regional-indicator letters, or Devanagari/Hindi.
+3. CURRENT vs WANTED BOUNDARY:
+   - Fields ABOVE "Wanted:" / "Wanted Location:" are CURRENT POSTING (zone, division, station).
+   - Fields AT/AFTER "Wanted:" are DESIRED LOCATIONS (wantedZones, wantedDivisions, wantedStations). Never mix them.
+4. TRANSLATE HINDI/DEVANAGARI terms cleanly into English:
+   - "राजभाषा" -> department: "Rajbhasha (Official Language)"
+   - "चर्चगेट HQ" -> station: "Churchgate HQ"
+   - Hindi city names -> English (e.g. प्रयागराज -> Prayagraj, जयपुर -> Jaipur, कोटा -> Kota).
+5. RESPECT EXPLICIT ZONE TAGS over default city guesses:
+   - "Mumbai WR" -> zone: "Western Railway", division: "Mumbai Central"
+   - "Kolkata HQ (SER)" -> zone: "South Eastern Railway", division: "Kolkata HQ"
+   - "Lucknow NER" -> zone: "North Eastern Railway", division: "Lucknow"
+6. PRESERVE EXACT POST NAMES & CUSTOM UNITS: Never drop valid posts like "JAA", "Jr. Translator", "Law Assistant", "Chief OS", or custom units like "Konkan Railway", "CLW", "RDSO". Map Basic Pay (29,200 -> 2800, 35,400 -> 4200, 19,900 -> 1900, 18,000 -> 1800).
+7. WANTED LIST: Extract EVERY comma/slash-separated city, division, station, and state hint (e.g. "Near Rajasthan" -> add "North Western Railway" in wantedZones).
+8. NAME: If "Name" is just 2-letter initials (e.g. "PL") and "Candidate:" has a real name (e.g. "Saurabh (@Saur_rabh)"), use "Saurabh".
+9. Return ONLY a JSON object (no markdown fences):
 {
   "transfers": [
     {

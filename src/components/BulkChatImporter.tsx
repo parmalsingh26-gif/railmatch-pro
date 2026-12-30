@@ -957,9 +957,19 @@ export default function BulkChatImporter({ onImported }: { onImported?: () => vo
                 <input
                   type="checkbox"
                   checked={refreshExisting}
-                  onChange={(e) => setRefreshExisting(e.target.checked)}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setRefreshExisting(checked);
+                    if (checked) {
+                      setParsedRows((prev) => (prev ? prev.map((r) => ({ ...r, selected: true })) : null));
+                    } else {
+                      setParsedRows((prev) =>
+                        prev ? prev.map((r) => ({ ...r, selected: !r.isExisting })) : null
+                      );
+                    }
+                  }}
                 />
-                Refresh date on existing posts
+                Re-import &amp; fix existing posts (update wrong post/zone/station/wanted in DB)
               </label>
             </div>
             <button
@@ -967,7 +977,7 @@ export default function BulkChatImporter({ onImported }: { onImported?: () => vo
               disabled={isProcessing || selectedCount === 0}
               className="flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold text-xs disabled:opacity-50 cursor-pointer"
             >
-              <UploadCloud size={15} /> Import New ({selectedCount.toLocaleString()})
+              <UploadCloud size={15} /> {refreshExisting ? `Import & Update (${selectedCount.toLocaleString()})` : `Import New (${selectedCount.toLocaleString()})`}
             </button>
           </div>
 
@@ -978,15 +988,21 @@ export default function BulkChatImporter({ onImported }: { onImported?: () => vo
                   <th className="p-2.5 w-8" />
                   <th className="p-2.5">Sender &amp; Mobile</th>
                   <th className="p-2.5">Current Zone</th>
-                  <th className="p-2.5">Division</th>
-                  <th className="p-2.5">Wanted Zones</th>
-                  <th className="p-2.5">Dept / GP / Cat</th>
+                  <th className="p-2.5">Division &amp; Station</th>
+                  <th className="p-2.5">Wanted (Div / Zone / Stn)</th>
+                  <th className="p-2.5">Post / Dept / GP / Cat</th>
                   <th className="p-2.5">Score</th>
                   <th className="p-2.5 w-8" />
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {pageRows.map((row) => (
+                {pageRows.map((row) => {
+                  const isKnownZone =
+                    row.zone === 'None' ||
+                    row.zone === 'Unspecified' ||
+                    RAILWAY_ZONES.some((z) => z.name === row.zone);
+                  const isKnownDept = (RAILWAY_DEPARTMENTS as readonly string[]).includes(row.department);
+                  return (
                   <tr key={row.contentHash} className={!row.selected ? 'opacity-50 bg-slate-50/50 dark:bg-slate-900' : ''}>
                     <td className="p-2.5 align-top">
                       <input
@@ -1010,7 +1026,7 @@ export default function BulkChatImporter({ onImported }: { onImported?: () => vo
                         className="w-full bg-transparent text-[11px] text-slate-500 font-mono border-b border-transparent focus:border-indigo-400 outline-none mt-0.5"
                       />
                     </td>
-                    <td className="p-2.5 align-top min-w-[155px]">
+                    <td className="p-2.5 align-top min-w-[160px]">
                       <select
                         value={row.zone === 'Unspecified' ? 'None' : row.zone}
                         onChange={(e) => updateRowByHash(row.contentHash, { zone: e.target.value })}
@@ -1021,6 +1037,9 @@ export default function BulkChatImporter({ onImported }: { onImported?: () => vo
                         }`}
                       >
                         <option value="None">None</option>
+                        {!isKnownZone && row.zone && (
+                          <option value={row.zone}>{row.zone} (Custom)</option>
+                        )}
                         {RAILWAY_ZONES.map((z) => (
                           <option key={z.code} value={z.name}>
                             {z.name} ({z.code})
@@ -1028,32 +1047,66 @@ export default function BulkChatImporter({ onImported }: { onImported?: () => vo
                         ))}
                       </select>
                     </td>
-                    <td className="p-2.5 align-top min-w-[100px]">
+                    <td className="p-2.5 align-top min-w-[130px] space-y-1">
                       <input
                         value={row.division}
+                        placeholder="Division"
                         onChange={(e) => updateRowByHash(row.contentHash, { division: e.target.value })}
-                        className="w-full px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px]"
+                        className="w-full px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold"
+                      />
+                      <input
+                        value={row.station}
+                        placeholder="Station / HQ"
+                        onChange={(e) => updateRowByHash(row.contentHash, { station: e.target.value })}
+                        className="w-full px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[10px] text-slate-600 dark:text-slate-300"
                       />
                     </td>
-                    <td className="p-2.5 align-top min-w-[140px]">
+                    <td className="p-2.5 align-top min-w-[170px] space-y-1">
+                      {(row.wantedDivisions || []).length > 0 && (
+                        <div className="flex flex-wrap gap-1">
+                          {row.wantedDivisions.slice(0, 6).map((wd) => (
+                            <span key={wd} className="bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 px-1.5 py-0.5 rounded font-semibold text-[10px]">
+                              {wd}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                       <div className="flex flex-wrap gap-1">
                         {(row.wantedZones || []).length > 0 ? (
                           row.wantedZones.map((wz) => (
-                            <span key={wz} className="bg-blue-50 text-blue-700 px-1.5 py-0.5 rounded font-bold text-[10px]">
+                            <span key={wz} className="bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 px-1.5 py-0.5 rounded font-bold text-[10px]">
                               {RAILWAY_ZONES.find((z) => z.name === wz)?.code || wz}
                             </span>
                           ))
-                        ) : (
+                        ) : (row.wantedDivisions || []).length === 0 ? (
                           <span className="text-amber-600 text-[10px] font-semibold">None found</span>
-                        )}
+                        ) : null}
                       </div>
+                      {(row.wantedStations || []).length > 0 && (
+                        <div className="flex flex-wrap gap-1">
+                          {row.wantedStations.slice(0, 4).map((ws) => (
+                            <span key={ws} className="bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300 px-1.5 py-0.5 rounded font-mono text-[9.5px]">
+                              {ws}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </td>
-                    <td className="p-2.5 align-top min-w-[170px] space-y-1">
+                    <td className="p-2.5 align-top min-w-[190px] space-y-1">
+                      <input
+                        value={row.post}
+                        placeholder="Post / Designation"
+                        onChange={(e) => updateRowByHash(row.contentHash, { post: e.target.value })}
+                        className="w-full px-1.5 py-0.5 rounded border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-800 text-[10.5px] font-bold text-slate-800 dark:text-white"
+                      />
                       <select
                         value={row.department}
                         onChange={(e) => updateRowByHash(row.contentHash, { department: e.target.value })}
                         className="w-full px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[10px]"
                       >
+                        {!isKnownDept && row.department && (
+                          <option value={row.department}>{row.department}</option>
+                        )}
                         {RAILWAY_DEPARTMENTS.map((d) => (
                           <option key={d} value={d}>
                             {d}
@@ -1113,7 +1166,8 @@ export default function BulkChatImporter({ onImported }: { onImported?: () => vo
                       </button>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

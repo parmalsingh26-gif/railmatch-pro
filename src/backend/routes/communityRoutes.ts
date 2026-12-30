@@ -135,11 +135,67 @@ router.post('/parse', authenticateJWT, requireAdmin, async (req: AuthRequest, re
         for (const rescued of aiResult.rescuedPosts) {
           const existingIdx = postIndexByRaw.get(rescued.rawMessage.slice(0, 120));
           if (existingIdx !== undefined) {
-            // Upgrade low-confidence regex parse with cleaner Gemini AI extraction
-            if (rescued.confidence >= parsed.posts[existingIdx].confidence) {
-              parsed.posts[existingIdx] = rescued;
-              seenHashes.add(rescued.contentHash);
-              seenDedupKeys.add(rescued.dedupKey);
+            const cur = parsed.posts[existingIdx];
+            // Smart merge: keep Gemini's richer values whenever deterministic parse was missing/unspecified
+            const mergedPost =
+              cur.post === 'Unspecified' && rescued.post !== 'Unspecified' ? rescued.post : cur.post;
+            const mergedZone =
+              (cur.zone === 'None' || cur.zone === 'Unspecified') &&
+              rescued.zone !== 'None' &&
+              rescued.zone !== 'Unspecified'
+                ? rescued.zone
+                : cur.zone;
+            const mergedDiv =
+              cur.division === 'Unspecified' && rescued.division !== 'Unspecified'
+                ? rescued.division
+                : cur.division;
+            const mergedStn =
+              cur.station === 'Unspecified' && rescued.station !== 'Unspecified'
+                ? rescued.station
+                : cur.station;
+            const mergedDept =
+              cur.department === 'Operating (Traffic)' && rescued.department !== 'Operating (Traffic)'
+                ? rescued.department
+                : cur.department;
+            const mergedWantedDivs = Array.from(
+              new Set([...(cur.wantedDivisions || []), ...(rescued.wantedDivisions || [])])
+            ).slice(0, 30);
+            const mergedWantedZones = Array.from(
+              new Set([...(cur.wantedZones || []), ...(rescued.wantedZones || [])])
+            ).slice(0, 18);
+            const mergedWantedStations = Array.from(
+              new Set([...(cur.wantedStations || []), ...(rescued.wantedStations || [])])
+            ).slice(0, 30);
+
+            const improved =
+              rescued.confidence >= cur.confidence ||
+              mergedPost !== cur.post ||
+              mergedZone !== cur.zone ||
+              mergedDiv !== cur.division ||
+              mergedStn !== cur.station ||
+              mergedWantedDivs.length > (cur.wantedDivisions || []).length;
+
+            if (improved) {
+              parsed.posts[existingIdx] = {
+                ...cur,
+                senderName:
+                  cur.senderName === 'Railway Employee' && rescued.senderName !== 'Railway Employee'
+                    ? rescued.senderName
+                    : cur.senderName,
+                contactMobile: cur.contactMobile || rescued.contactMobile,
+                hrmsId: cur.hrmsId || rescued.hrmsId,
+                zone: mergedZone,
+                division: mergedDiv,
+                station: mergedStn,
+                department: mergedDept,
+                post: mergedPost,
+                gradePay: cur.gradePay === '1800' && rescued.gradePay !== '1800' ? rescued.gradePay : cur.gradePay,
+                category: cur.category === 'UR' && rescued.category !== 'UR' ? rescued.category : cur.category,
+                wantedZones: mergedWantedZones,
+                wantedDivisions: mergedWantedDivs,
+                wantedStations: mergedWantedStations,
+                confidence: Math.max(cur.confidence, rescued.confidence),
+              };
               aiRescuedCount++;
             }
             continue;
@@ -275,19 +331,36 @@ router.post('/import', importLimiter, authenticateJWT, requireAdmin, requireDb, 
       return { p, cleanZone, normDept, validMobile, cleanHrms, div, contentHash, dedupKey, postedAt };
     });
 
-    // Single indexed query to identify both exact and semantic duplicates already in DB
+    // Single indexed query to identify exact, semantic, AND mobile-matched existing records (so re-import can repair old bad records!)
     const allHashes = normalized.map((n) => n.contentHash);
     const allDedupKeys = normalized.map((n) => n.dedupKey);
+    const allMobiles = Array.from(
+      new Set(normalized.map((n) => n.validMobile).filter((m): m is string => Boolean(m && m.length === 10)))
+    );
+    const orLookup: any[] = [
+      { contentHash: { $in: allHashes } },
+      { dedupKey: { $in: allDedupKeys } },
+    ];
+    if (refreshExisting && allMobiles.length > 0) {
+      orLookup.push({ contactMobile: { $in: allMobiles } });
+    }
     const existingDocs = await CommunityPost.find(
-      { $or: [{ contentHash: { $in: allHashes } }, { dedupKey: { $in: allDedupKeys } }] },
-      { _id: 1, contentHash: 1, dedupKey: 1 }
+      { $or: orLookup },
+      { _id: 1, contentHash: 1, dedupKey: 1, contactMobile: 1, rawMessage: 1 }
     ).lean();
 
-    const existingHashSet = new Set<string>();
+    const existingHashMap = new Map<string, any>();
     const existingDedupMap = new Map<string, any>();
+    const existingMobRawMap = new Map<string, any>();
     for (const doc of existingDocs as any[]) {
-      if (doc.contentHash) existingHashSet.add(doc.contentHash);
+      if (doc.contentHash) existingHashMap.set(doc.contentHash, doc._id);
       if (doc.dedupKey) existingDedupMap.set(doc.dedupKey, doc._id);
+      if (doc.contactMobile && doc.rawMessage) {
+        const snippet = String(doc.rawMessage).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 60);
+        if (snippet.length >= 12) {
+          existingMobRawMap.set(`${doc.contactMobile}|${snippet}`, doc._id);
+        }
+      }
     }
 
     const insertOps: any[] = [];
@@ -298,21 +371,45 @@ router.post('/import', importLimiter, authenticateJWT, requireAdmin, requireDb, 
     let duplicatesSkipped = 0;
 
     for (const n of normalized) {
-      const matchedIdByDedup = existingDedupMap.get(n.dedupKey);
+      const rawPrefix = String(n.p.rawMessage || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 60);
+      const matchedId =
+        existingHashMap.get(n.contentHash) ||
+        existingDedupMap.get(n.dedupKey) ||
+        (n.validMobile && rawPrefix.length >= 12
+          ? existingMobRawMap.get(`${n.validMobile}|${rawPrefix}`)
+          : undefined);
       const isExisting =
-        existingHashSet.has(n.contentHash) ||
-        Boolean(matchedIdByDedup) ||
+        Boolean(matchedId) ||
         batchSeenDedup.has(n.dedupKey) ||
         batchSeenHash.has(n.contentHash);
 
       if (isExisting) {
         duplicatesSkipped++;
-        if (refreshExisting && matchedIdByDedup) {
+        if (refreshExisting && matchedId) {
           refreshOps.push({
             updateOne: {
-              filter: { _id: matchedIdByDedup },
+              filter: { _id: matchedId },
               update: {
-                $set: { isActive: true, expiresAt },
+                $set: {
+                  contentHash: n.contentHash,
+                  dedupKey: n.dedupKey,
+                  senderName: n.p.senderName.trim(),
+                  contactMobile: n.validMobile,
+                  hrmsId: n.cleanHrms,
+                  zone: n.cleanZone,
+                  division: n.div,
+                  station: (n.p.station?.trim() || 'Unspecified'),
+                  department: n.normDept,
+                  post: n.p.post?.trim() || 'Unspecified',
+                  gradePay: n.p.gradePay.trim(),
+                  category: n.p.category || 'UR',
+                  wantedZones: n.p.wantedZones || [],
+                  wantedDivisions: n.p.wantedDivisions || [],
+                  wantedStations: (n.p.wantedStations || []).map((s) => s.toUpperCase()),
+                  confidence: n.p.confidence ?? 70,
+                  isActive: true,
+                  expiresAt,
+                },
                 $max: { postedAt: n.postedAt },
               },
             },
@@ -349,7 +446,7 @@ router.post('/import', importLimiter, authenticateJWT, requireAdmin, requireDb, 
               hrmsId: n.cleanHrms,
               zone: n.cleanZone,
               division: n.div,
-              station: (n.p.station?.trim() || 'Unspecified').toUpperCase(),
+              station: n.p.station?.trim() || 'Unspecified',
               department: n.normDept,
               post: n.p.post?.trim() || 'Unspecified',
               gradePay: n.p.gradePay.trim(),

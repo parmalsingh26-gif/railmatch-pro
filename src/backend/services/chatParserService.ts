@@ -1,9 +1,14 @@
 import crypto from 'node:crypto';
 import {
+  BASIC_PAY_TO_GP,
   DIVISION_TO_ZONE,
+  HINDI_RAILWAY_MAP,
   MAJOR_STATION_MAP,
   PAY_LEVEL_TO_GP,
+  SPECIAL_RAILWAY_UNITS,
+  STATE_TO_ZONES_MAP,
   ZONE_ALIASES,
+  getAllZonesForDivision,
   normalizeDepartment,
   resolvePostAndDepartment,
   sanitizeEmployeeDisplayName,
@@ -86,25 +91,20 @@ const NOISE_PATTERNS = [
 ];
 
 const TRANSFER_SIGNAL_RE =
-  /\b(?:mutual|transfer|trf|mt|want|wanted|need|required|chahiye|chahye|exchange|swap|gp|grade\s*pay|level|l-?[1-9]|group\s*d|hrms|alp|loco\s*pilot|station\s*master|asm|trackman|track\s*maintainer|pointsman|guard|train\s*manager|tc|tte|cctc|je|sse|tech|technician|clerk|os|jaa|esm|tcm|rpf|division|div|zone|nr|nwr|ncr|ner|nfr|wr|wcr|cr|er|ecr|ecor|sr|scr|scor|ser|secr|swr|mrk)\b/i;
+  /\b(?:mutual|transfer|trf|mt|want|wanted|need|required|chahiye|chahye|exchange|swap|gp|grade\s*pay|basic\s*pay|level|l-?[1-9]|group\s*d|hrms|alp|loco\s*pilot|station\s*master|asm|trackman|track\s*maintainer|pointsman|guard|train\s*manager|tc|tte|cctc|je|sse|tech|technician|clerk|os|jaa|translator|rajbhasha|esm|tcm|rpf|division|div|zone|nr|nwr|ncr|ner|nfr|wr|wcr|cr|er|ecr|ecor|sr|scr|scor|ser|secr|swr|mrk|konkan)\b/i;
 
-// Broader candidate signal for Gemini AI smart filtering (captures Hinglish / unstructured transfer posts)
 const POTENTIAL_TRANSFER_CANDIDATE_RE =
-  /(?:(?<!\d)(?:\+91[\s-]?|0)?[6-9]\d{9}(?!\d)|\b(?:mutual|transfer|trf|mt|jana|aana|chahiye|chahye|swap|exchange|posting|posted|working|want(?:ed)?|need(?:ed)?|required|division|div|zone|station|stn|railway|rly|hrms|alp|loco|sm|asm|guard|trackman|pointsman|tech|je|sse|clerk|cctc|tte|tc|gp|level|group\s*d)\b|->|→|=>)/i;
+  /(?:(?<!\d)(?:\+91[\s-]?|0)?[6-9]\d{9}(?!\d)|\b(?:mutual|transfer|trf|mt|jana|aana|chahiye|chahye|swap|exchange|posting|posted|working|want(?:ed)?|need(?:ed)?|required|division|div|zone|station|stn|railway|rly|hrms|alp|loco|sm|asm|guard|trackman|pointsman|tech|je|sse|clerk|cctc|tte|tc|gp|level|basic\s*pay|jaa|translator|rajbhasha|group\s*d)\b|->|→|=>)/i;
 
-// Android WhatsApp: supports "/", "-", "." separators, YYYY-MM-DD, and narrow no-break spaces (\u202f, \u00a0) before am/pm
 const WA_ANDROID_RE =
   /^(\d{1,4}[\/\-.]\d{1,2}[\/\-.]\d{1,4}),?[\s\u00a0\u202f]+(\d{1,2}:\d{2}(?::\d{2})?(?:[\s\u00a0\u202f]*[ap]\.?m\.?)?)[\s\u00a0\u202f]*[-–][\s\u00a0\u202f]*([^:]{1,80}):\s*([\s\S]*)$/i;
-// Android WhatsApp system line (no colon sender)
 const WA_ANDROID_SYS_RE =
   /^(\d{1,4}[\/\-.]\d{1,2}[\/\-.]\d{1,4}),?[\s\u00a0\u202f]+(\d{1,2}:\d{2}(?::\d{2})?(?:[\s\u00a0\u202f]*[ap]\.?m\.?)?)[\s\u00a0\u202f]*[-–][\s\u00a0\u202f]+/i;
-// iOS WhatsApp: "[12/05/2025, 10:30:15 AM] Ramesh Kumar: ..."
 const WA_IOS_RE =
   /^\[(\d{1,4}[\/\-.]\d{1,2}[\/\-.]\d{1,4}),?[\s\u00a0\u202f]+(\d{1,2}:\d{2}(?::\d{2})?(?:[\s\u00a0\u202f]*[ap]\.?m\.?)?)\][\s\u00a0\u202f]*([^:]{1,80}):\s*([\s\S]*)$/i;
 const WA_IOS_SYS_RE =
   /^\[(\d{1,4}[\/\-.]\d{1,2}[\/\-.]\d{1,4}),?[\s\u00a0\u202f]+(\d{1,2}:\d{2}(?::\d{2})?(?:[\s\u00a0\u202f]*[ap]\.?m\.?)?)\][\s\u00a0\u202f]+/i;
 
-// Precompiled combined alternation regexes (longest-first) — O(1) scan instead of looping 100+ regexes per message
 const escapeAlias = (k: string) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const SORTED_ZONE_KEYS = Object.keys(ZONE_ALIASES)
@@ -116,7 +116,6 @@ const COMBINED_ZONE_RE = new RegExp(
   'gi'
 );
 
-// Avoid ambiguous 2-letter/short division keys in free-form text unless matched cleanly
 const AMBIGUOUS_SHORT_DIVISIONS = new Set(['r', 'bb', 'sa', 'sr', 'sc', 'dr', 'st', 'et']);
 const SORTED_DIVISION_KEYS = Object.keys(DIVISION_TO_ZONE)
   .filter((k) => k.length >= 3 && !AMBIGUOUS_SHORT_DIVISIONS.has(k))
@@ -127,8 +126,65 @@ const COMBINED_DIVISION_RE = new RegExp(
   'gi'
 );
 
-const AMBIGUOUS_STATION_WORDS = new Set(['THE', 'AND']);
-const SR_POST_PREFIX_RE = /^sr\.?\s*(?:clerk|guard|cc|cctc|tech|alp|lp|sm|je|sse|section|commercial|ticket|dm|os|accounts)\b/i;
+const SORTED_HINDI_KEYS = Object.keys(HINDI_RAILWAY_MAP).sort((a, b) => b.length - a.length);
+const SORTED_STATE_KEYS = Object.keys(STATE_TO_ZONES_MAP).sort((a, b) => b.length - a.length);
+const SORTED_SPECIAL_UNIT_KEYS = Object.keys(SPECIAL_RAILWAY_UNITS).sort((a, b) => b.length - a.length);
+
+const AMBIGUOUS_STATION_WORDS = new Set(['THE', 'AND', 'HQ', 'NEW', 'ALL', 'FOR', 'LOC', 'MOB', 'CAT', 'GEN', 'OBC', 'EWS', 'URI', 'PAY']);
+const SR_POST_PREFIX_RE = /^sr\.?\s*(?:clerk|guard|cc|cctc|tech|alp|lp|sm|je|sse|section|commercial|ticket|dm|os|accounts|translator)\b/i;
+
+// ─── Unicode, Emoji & Hindi Normalization ───
+export function normalizeUnicodeText(text: string): string {
+  return String(text || '')
+    .replace(/\r\n/g, '\n')
+    .replace(/[\u00a0\u202f\u2007\u2009\u200a]/g, ' ')
+    .replace(/[\u200b-\u200f\u202a-\u202e\ufeff\ufe0e\ufe0f]/g, '')
+    .replace(/[\u{1F3FB}-\u{1F3FF}]/gu, '') // emoji skin-tone modifiers
+    .replace(/[\u{1F1E6}-\u{1F1FF}]/gu, '') // regional indicator letters (🇲🇺🇹🇺🇦🇱)
+    .replace(/[━═─—]{3,}/g, ' ')
+    .split('\n')
+    .map((line) => line.replace(/[ \t]{2,}/g, ' ').trim())
+    .join('\n')
+    .trim();
+}
+
+export function transliterateHindiRailwayTerms(text: string): string {
+  let out = String(text || '');
+  if (!/[\u0900-\u097F]/.test(out)) return out;
+  for (const hi of SORTED_HINDI_KEYS) {
+    if (out.includes(hi)) {
+      out = out.split(hi).join(HINDI_RAILWAY_MAP[hi]);
+    }
+  }
+  return out;
+}
+
+function stripLeadingDecorators(line: string): string {
+  return String(line || '')
+    .replace(/^(?:\s|[\p{Emoji_Presentation}\p{Extended_Pictographic}\u2600-\u27BF]|[•▪▫➤►▸◆◇○●★☆■□✓✔✗✘]|(?:\d{1,2}[.)]\s+)|(?:[-–—*+]{1,2}\s+))+/gu, '')
+    .replace(/^(?:[\s\u200c\u200d\ufe0f])+/g, '')
+    .trim();
+}
+
+function cleanLabelValue(rawVal: string): string {
+  return String(rawVal || '')
+    .replace(/^[:=\-–—.\s]+/, '')
+    .replace(/[\p{Emoji_Presentation}\p{Extended_Pictographic}\u2600-\u27BF]/gu, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+function extractLabeledField(lines: string[], labelRe: RegExp): string {
+  for (const rawLine of lines) {
+    const clean = stripLeadingDecorators(rawLine);
+    const m = clean.match(labelRe);
+    if (m) {
+      const val = cleanLabelValue(m[1] || '');
+      if (val) return val;
+    }
+  }
+  return '';
+}
 
 function parseDateFlexible(datePart: string, timePart?: string): Date {
   const parts = datePart.split(/[\/\-.]/).map((n) => parseInt(n, 10));
@@ -136,13 +192,11 @@ function parseDateFlexible(datePart: string, timePart?: string): Date {
     let d: number;
     let m: number;
     let y: number;
-    // Support YYYY-MM-DD / YYYY/MM/DD / YYYY.MM.DD
     if (parts[0] >= 1900) {
       [y, m, d] = parts;
     } else {
       [d, m, y] = parts;
       if (y < 100) y += 2000;
-      // Handle MM/DD/YYYY if second number > 12
       if (m > 12 && d <= 12) [d, m] = [m, d];
     }
     let hours = 12;
@@ -255,22 +309,72 @@ function splitWhatsApp(rawText: string): RawMessageChunk[] | null {
   return chunks;
 }
 
+const TELEGRAM_BOT_HEADER_RE = /(?:^|\n)(?=(?:[^\w\n]{0,8})?NEW\s+MUTUAL\s+TRANSFER\s+REQUEST\b)/i;
+const SINGLE_FIELD_LINE_RE = /^(?:name|candidate|department|dept|category|cat|grade\s*pay|basic\s*pay|pay|level|post|designation|zone|division|div|station|stn|hq|unit|wanted|want|need|contact|mob|mobile|phone|whatsapp|hrms)\s*[:=\-–]/i;
+
 function splitRawPosts(rawText: string): RawMessageChunk[] {
   const normalized = rawText.replace(/\r\n/g, '\n').replace(/[\u200e\u200f\ufeff]/g, '').trim();
   if (!normalized) return [];
 
-  // Split by explicit dividers, blank lines, or numbered post prefixes
-  const blocks = normalized
+  // 1. If Telegram bot template header "NEW MUTUAL TRANSFER REQUEST" appears multiple times,
+  //    split strictly at outer headers (ignoring nested "📋 NEW MUTUAL TRANSFER REQUEST" right under "📝 Transfer Details:")
+  const outerHeaderMatches = [...normalized.matchAll(/(?:^|\n)\s*(?:[^\w\n]{0,8})?NEW\s+MUTUAL\s+TRANSFER\s+REQUEST\b/gi)];
+  if (outerHeaderMatches.length >= 2) {
+    const startOffsets: number[] = [];
+    for (const m of outerHeaderMatches) {
+      const idx = m.index ?? 0;
+      const before = normalized.slice(Math.max(0, idx - 60), idx);
+      // Skip nested duplicate header right after "Transfer Details:"
+      if (/transfer\s+details\s*:/i.test(before)) continue;
+      startOffsets.push(idx);
+    }
+    if (startOffsets.length >= 2) {
+      const chunks: RawMessageChunk[] = [];
+      for (let i = 0; i < startOffsets.length; i++) {
+        const start = startOffsets[i];
+        const end = i + 1 < startOffsets.length ? startOffsets[i + 1] : normalized.length;
+        const body = normalized.slice(start, end).trim();
+        if (body.length >= 18) chunks.push({ text: body });
+      }
+      if (chunks.length >= 2) return chunks;
+    }
+  }
+  void TELEGRAM_BOT_HEADER_RE;
+
+  // 2. Fallback: split by blank lines / dividers, then merge consecutive single-field "Key :- Value" blocks
+  const rawBlocks = normalized
     .split(/\n\s*(?:[-=_*]{3,}\s*\n|\n+)|(?=\n\s*(?:post\s*#?\d+[:.)]|\d+[.)]\s+(?:name|current|present|from|post|zone|alp|sm|trackman)))/i)
     .map((b) => b.trim())
     .filter(Boolean);
 
-  // If a single block has multiple one-liner arrow posts (e.g. "1. WCR to NWR ALP ..."), split line-by-line
+  const mergedBlocks: string[] = [];
+  for (const blk of rawBlocks) {
+    const blkLines = blk.split('\n').map((l) => stripLeadingDecorators(l)).filter(Boolean);
+    const isShortFieldBlock =
+      blkLines.length <= 2 &&
+      blkLines.every((l) => SINGLE_FIELD_LINE_RE.test(l) || /^(?:mutual\s*transfer|transfer\s*details|new\s*mutual)/i.test(l));
+    const prev = mergedBlocks.length > 0 ? mergedBlocks[mergedBlocks.length - 1] : '';
+    const prevHasContact = /(?:contact|mob|mobile|phone)[\s:.\-+]*\d{10}/i.test(prev);
+    const prevHasWanted = /(?:^|\n)\s*(?:[^\w\n]{0,8})?(?:wanted|want\s+location)/im.test(prev);
+    const blkIsNewStart = /^(?:new\s+mutual\s+transfer|candidate\s*:)/i.test(blkLines[0] || '');
+
+    if (
+      prev &&
+      !blkIsNewStart &&
+      !(prevHasContact && prevHasWanted) &&
+      (isShortFieldBlock || /^(?:candidate|transfer\s*details|name|department|dept|category|grade\s*pay|basic\s*pay|post|zone|division|station|wanted|mob|contact)\s*[:=\-–]/i.test(blkLines[0] || ''))
+    ) {
+      mergedBlocks[mergedBlocks.length - 1] = `${prev}\n${blk}`;
+    } else {
+      mergedBlocks.push(blk);
+    }
+  }
+
   const finalChunks: RawMessageChunk[] = [];
-  for (const block of blocks) {
+  for (const block of mergedBlocks) {
     const lines = block.split('\n').map((l) => l.trim()).filter(Boolean);
     const arrowLineCount = lines.filter((l) => /(?:->|→|=>|\bto\b)/i.test(l) && TRANSFER_SIGNAL_RE.test(l) && l.length >= 20).length;
-    if (lines.length >= 2 && arrowLineCount >= 2 && !/^\s*(?:name|current|present|from|want|post|zone|div|gp|grade|mob|cat)/im.test(block)) {
+    if (lines.length >= 2 && arrowLineCount >= 2 && !/^\s*(?:[^\w\n]{0,8})?(?:name|candidate|current|present|from|want|post|zone|div|gp|grade|basic|mob|cat|dept|station)/im.test(block)) {
       for (const line of lines) {
         finalChunks.push({ text: line.replace(/^\d+[.)]\s*/, '') });
       }
@@ -287,7 +391,43 @@ interface ExtractedLocations {
   stations: string[];
 }
 
-function extractLocationsFromSegment(segment: string): ExtractedLocations {
+function resolveZoneFromText(text: string): { zone: string; isSpecialUnit: boolean } | null {
+  const low = text.toLowerCase();
+
+  // Check special railway units first (Konkan Railway, CLW, ICF, etc.)
+  for (const key of SORTED_SPECIAL_UNIT_KEYS) {
+    const re = new RegExp(`(?<![a-z0-9])${escapeAlias(key)}(?![a-z0-9])`, 'i');
+    if (re.test(low)) {
+      return { zone: SPECIAL_RAILWAY_UNITS[key], isSpecialUnit: true };
+    }
+  }
+
+  for (const m of text.matchAll(COMBINED_ZONE_RE)) {
+    const key = m[0].toLowerCase();
+    if (key === 'sr' && SR_POST_PREFIX_RE.test(text.slice(m.index ?? 0, (m.index ?? 0) + 36))) {
+      continue;
+    }
+    const zoneName = ZONE_ALIASES[key];
+    if (zoneName) {
+      return { zone: zoneName, isSpecialUnit: false };
+    }
+  }
+  return null;
+}
+
+function disambiguateDivisionForZone(divisionName: string, explicitZone: string): string {
+  const dLow = divisionName.toLowerCase().trim();
+  if (!explicitZone) return divisionName;
+  if (explicitZone === 'Western Railway' && dLow === 'mumbai') {
+    return 'Mumbai Central';
+  }
+  if (explicitZone === 'Central Railway' && dLow === 'mumbai central') {
+    return 'Mumbai';
+  }
+  return divisionName;
+}
+
+function extractLocationsFromSegment(segment: string, isWanted = false): ExtractedLocations {
   const zones: string[] = [];
   const divisions: string[] = [];
   const stations: string[] = [];
@@ -297,21 +437,44 @@ function extractLocationsFromSegment(segment: string): ExtractedLocations {
 
   if (!segment) return { zones, divisions, stations };
 
-  // Strip common non-location noise words that collide with aliases (e.g. "central" in "central government")
   const cleaned = segment
     .replace(/\b(?:central\s+govt|central\s+government|eastern\s+time|western\s+style|northern\s+india|southern\s+india)\b/gi, ' ')
     .replace(/\b(?:general|gen)\b/gi, ' ');
 
-  // 1. Explicit divisions (auto-infer parent zone!) — single combined regex scan
+  // 1. Explicit zone names/codes & special units FIRST (so "Mumbai WR" keeps WR!)
+  const explicitZoneHit = !isWanted ? resolveZoneFromText(cleaned) : null;
+  if (explicitZoneHit) {
+    addUnique(zones, explicitZoneHit.zone);
+  }
+
+  for (const key of SORTED_SPECIAL_UNIT_KEYS) {
+    const re = new RegExp(`(?<![a-z0-9])${escapeAlias(key)}(?![a-z0-9])`, 'i');
+    if (re.test(cleaned)) {
+      addUnique(zones, SPECIAL_RAILWAY_UNITS[key]);
+    }
+  }
+
+  // 2. Explicit divisions (auto-infer parent zone ONLY if no conflicting explicit zone on current posting!)
   for (const m of cleaned.matchAll(COMBINED_DIVISION_RE)) {
-    const info = DIVISION_TO_ZONE[m[0].toLowerCase()];
-    if (info) {
+    const matchedKey = m[0].toLowerCase();
+    const info = DIVISION_TO_ZONE[matchedKey];
+    if (!info) continue;
+
+    if (explicitZoneHit && !isWanted) {
+      const divName = disambiguateDivisionForZone(info.division, explicitZoneHit.zone);
+      addUnique(divisions, divName);
+      // Do NOT add default zone if explicit zone already overrides it (e.g. Kolkata HQ (SER) must NOT add Eastern Railway!)
+      const divZones = getAllZonesForDivision(divName);
+      if (!explicitZoneHit.isSpecialUnit && divZones.includes(explicitZoneHit.zone)) {
+        addUnique(zones, explicitZoneHit.zone);
+      }
+    } else {
       addUnique(divisions, info.division);
       addUnique(zones, info.zone);
     }
   }
 
-  // 2. Explicit station codes — O(1) lookup over uppercase tokens
+  // 3. Explicit station codes — O(1) lookup
   const upperMatches = cleaned.match(/\b[A-Z]{2,4}\b/g);
   if (upperMatches) {
     const seenTokens = new Set<string>();
@@ -322,31 +485,57 @@ function extractLocationsFromSegment(segment: string): ExtractedLocations {
       if (!st) continue;
       if (token.length >= 3) {
         addUnique(stations, token);
-        addUnique(divisions, st.division);
-        addUnique(zones, st.zone);
+        addUnique(divisions, explicitZoneHit && !isWanted ? disambiguateDivisionForZone(st.division, explicitZoneHit.zone) : st.division);
+        if (!explicitZoneHit || isWanted) addUnique(zones, st.zone);
       } else {
-        // Avoid matching common English/Hindi words like "SC" (Scheduled Caste category!) unless accompanied by station/div clue
         if (token === 'SC' && !/\b(?:st(?:atio)?n|div|scr|secunderabad|from|to|want)\b/i.test(cleaned)) continue;
         if (token === 'ST' && !/\b(?:st(?:atio)?n|div|wr|surat|from|to|want)\b/i.test(cleaned)) continue;
         if (['JP', 'JU', 'MB', 'ET', 'DR'].includes(token) || /\b(?:st(?:atio)?n|code|jn)\b/i.test(cleaned)) {
           addUnique(stations, token);
           addUnique(divisions, st.division);
-          addUnique(zones, st.zone);
+          if (!explicitZoneHit || isWanted) addUnique(zones, st.zone);
         }
       }
     }
   }
 
-  // 3. Explicit zone names & codes — single combined regex scan
+  // 4. All explicit zone names & codes
   for (const m of cleaned.matchAll(COMBINED_ZONE_RE)) {
     const key = m[0].toLowerCase();
-    // Skip bare "sr" if it looks like "Sr. Clerk" / "Sr. Guard" / "Sr CC"
-    if (key === 'sr' && SR_POST_PREFIX_RE.test(cleaned.slice(m.index ?? 0, (m.index ?? 0) + 32))) {
+    if (key === 'sr' && SR_POST_PREFIX_RE.test(cleaned.slice(m.index ?? 0, (m.index ?? 0) + 36))) {
       continue;
     }
     const zoneName = ZONE_ALIASES[key];
-    if (zoneName) {
-      addUnique(zones, zoneName);
+    if (zoneName) addUnique(zones, zoneName);
+  }
+
+  // 5. State-to-zone hints on wantedPart (e.g. "(Near Rajasthan)" -> North Western Railway)
+  if (isWanted) {
+    const low = cleaned.toLowerCase();
+    for (const stKey of SORTED_STATE_KEYS) {
+      const re = new RegExp(`(?<![a-z0-9])${escapeAlias(stKey)}(?![a-z0-9])`, 'i');
+      if (re.test(low)) {
+        for (const z of STATE_TO_ZONES_MAP[stKey]) {
+          addUnique(zones, z);
+        }
+      }
+    }
+
+    // Preserve extra unmatched clean city/station tokens from wanted list
+    const strippedWanted = cleaned
+      .replace(/^(?:wanted(?:\s+location)?|want|need|required|chahiye|desired|preference|pref|target|dest(?:ination)?)\s*[:=\-–]?/i, '')
+      .replace(/\([^)]*\)/g, ' ');
+    const rawTokens = strippedWanted
+      .split(/[\/,;|&]+/)
+      .map((t) => cleanLabelValue(t))
+      .filter((t) => t.length >= 2 && t.length <= 36);
+    for (const tok of rawTokens) {
+      const tLow = tok.toLowerCase();
+      if (/^(?:any|all|open|near|nearby|around|zone|div|division|hq|station|stn|anywhere|or|and|india|home|town)$/i.test(tLow)) continue;
+      if (DIVISION_TO_ZONE[tLow] || ZONE_ALIASES[tLow] || STATE_TO_ZONES_MAP[tLow] || MAJOR_STATION_MAP[tok.toUpperCase()]) continue;
+      if (/^[A-Za-z][A-Za-z0-9 .\-]{1,30}$/.test(tok) && !/\d{6,}/.test(tok)) {
+        addUnique(stations, tok.toUpperCase());
+      }
     }
   }
 
@@ -354,50 +543,47 @@ function extractLocationsFromSegment(segment: string): ExtractedLocations {
 }
 
 const ARROW_SEP_RE = /(?:->|→|=>|↔|<->)/;
-const INLINE_WANT_SEP_RE = /\b(?:want(?:ed)?|need(?:ed)?|required|chahiye|chahye|looking\s+for|to\s+go(?:\s+to)?)\b/i;
+const INLINE_WANT_SEP_RE = /\b(?:want(?:ed)?(?:\s+location)?|need(?:ed)?|required|chahiye|chahye|looking\s+for|to\s+go(?:\s+to)?)\b/i;
 const INLINE_TO_SEP_RE = /\s+\bto\b\s+/i;
 
 function splitCurrentAndWanted(text: string): { currentPart: string; wantedPart: string } {
-  const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+  const lines = text.split('\n').map((l) => stripLeadingDecorators(l)).filter(Boolean);
   const currentLines: string[] = [];
   const wantedLines: string[] = [];
 
-  const wantedLabelRe =
-    /(?:^|\b)(?:wanted|want(?:s|\s+to\s+(?:go|transfer|come))?|required|need(?:ed)?|chahiye|chahye|looking\s+for|desired|preference|pref|dest(?:ination)?|target|to\s+go|home\s*(?:zone|div|division|town)?)\s*[:=\-–]?/i;
-  const currentLabelRe =
-    /(?:^|\b)(?:current(?:ly)?|present(?:ly)?|working\s*(?:at|in)?|posted\s*(?:at|in)?|posting|from|my\s+(?:zone|div|division|station|posting)|abhi|filhal)\s*[:=\-–]?/i;
+  const wantedStartRe =
+    /^(?:wanted(?:\s+(?:location|place|zone|div(?:ision)?|stn|station))?|want(?:s|\s+to\s+(?:go|transfer|come))?|required|need(?:ed)?|chahiye|chahye|looking\s+for|desired(?:\s+location)?|preference|pref|target|dest(?:ination)?|home\s*(?:zone|div|division|town)?|going\s+to|to)\s*(?:[:=\-–]|$)/i;
+  const nonWantedFieldRe =
+    /^(?:contact|mob(?:ile)?|ph(?:one)?|call|w\.?a\.?|whatsapp|hrms|name|candidate|post|designation|cadre|cat(?:egory)?|caste|roster|grade\s*pay|g\.?p\.?|basic\s*pay|pay|level|department|dept|current(?:ly)?|present(?:ly)?|working|posted|posting|my\s+(?:zone|div|division|station|posting)|zone|division|div|station|stn|hq|unit|lobby|depot)\s*[:=\-–]/i;
 
-  // First try line-by-line classification (works best for structured WhatsApp/Telegram templates)
   if (lines.length >= 2) {
     let mode: 'none' | 'current' | 'wanted' = 'none';
     let foundWanted = false;
-    let foundCurrent = false;
 
     for (const line of lines) {
-      // Handle single line like "Current: Kota -> Wanted: Jaipur" linearly (no [\s\S]+? backtracking)
-      if (wantedLabelRe.test(line) && currentLabelRe.test(line)) {
+      // Handle single line like "Current: Kota -> Wanted: Jaipur"
+      if (wantedStartRe.test(line) === false && /\b(?:current|present|from|posted)\b/i.test(line) && /\b(?:wanted|want|need|chahiye)\b/i.test(line)) {
         const inlineSep = ARROW_SEP_RE.exec(line) || INLINE_WANT_SEP_RE.exec(line) || INLINE_TO_SEP_RE.exec(line);
         if (inlineSep && inlineSep.index > 0) {
           currentLines.push(line.slice(0, inlineSep.index));
           wantedLines.push(line.slice(inlineSep.index + inlineSep[0].length));
-          foundCurrent = true;
           foundWanted = true;
           continue;
         }
       }
 
-      if (/^\s*(?:want(?:ed)?|need(?:ed)?|required|chahiye|looking\s+for|desired|pref(?:erence)?|target|home\s*(?:zone|div|town)?|going\s+to|to\s*[:=\-–])/i.test(line)) {
+      if (wantedStartRe.test(line)) {
         wantedLines.push(line);
         mode = 'wanted';
         foundWanted = true;
-      } else if (/^\s*(?:current(?:ly)?|present(?:ly)?|working|posted|posting|from\s*[:=\-–]?|my\s+(?:zone|div|station|posting))/i.test(line)) {
-        currentLines.push(line);
+      } else if (nonWantedFieldRe.test(line)) {
         mode = 'current';
-        foundCurrent = true;
+        // Only push location-bearing lines into currentLines (skip pure Contact/Mob lines so phone digits never confuse parsers)
+        if (!/^(?:contact|mob(?:ile)?|ph(?:one)?|call|w\.?a\.?|whatsapp|hrms)\s*[:=\-–]/i.test(line)) {
+          currentLines.push(line);
+        }
       } else if (mode === 'wanted') {
         wantedLines.push(line);
-      } else if (mode === 'current') {
-        currentLines.push(line);
       } else {
         currentLines.push(line);
       }
@@ -405,12 +591,13 @@ function splitCurrentAndWanted(text: string): { currentPart: string; wantedPart:
 
     if (foundWanted) {
       return {
-        currentPart: currentLines.join(' \n '),
-        wantedPart: wantedLines.join(' \n '),
+        currentPart: currentLines.join('\n'),
+        wantedPart: wantedLines.join('\n'),
       };
     }
-    if (foundCurrent && lines.some((l) => ARROW_SEP_RE.test(l))) {
-      const flat = text.replace(/\n/g, ' ');
+
+    if (lines.some((l) => ARROW_SEP_RE.test(l))) {
+      const flat = lines.join(' ');
       const mArrowLine = ARROW_SEP_RE.exec(flat);
       if (mArrowLine) {
         return {
@@ -421,7 +608,6 @@ function splitCurrentAndWanted(text: string): { currentPart: string; wantedPart:
     }
   }
 
-  // Fallback 1: explicit arrow "X -> Y" / "X → Y" / "X => Y" (O(N), zero backtracking)
   const mArrow = ARROW_SEP_RE.exec(text);
   if (mArrow && mArrow.index > 0) {
     return {
@@ -430,11 +616,9 @@ function splitCurrentAndWanted(text: string): { currentPart: string; wantedPart:
     };
   }
 
-  // Fallback 2: inline "wanted / want / need / required / chahiye" (O(N), zero backtracking)
   const mWant = INLINE_WANT_SEP_RE.exec(text);
   if (mWant && mWant.index >= 0) {
     const afterWant = text.slice(mWant.index + mWant[0].length);
-    // Handle phrases like "Mutual needed from Bhavnagar to Jaipur" or "Want transfer from Kota to Ajmer"
     const mFromAfter = /\bfrom\b\s+/i.exec(afterWant);
     if (mFromAfter && mFromAfter.index < 30) {
       const fromBody = afterWant.slice(mFromAfter.index + mFromAfter[0].length);
@@ -452,12 +636,11 @@ function splitCurrentAndWanted(text: string): { currentPart: string; wantedPart:
     };
   }
 
-  // Fallback 3: inline "from X to Y" or "X to Y" (O(N), zero backtracking)
   const mTo = INLINE_TO_SEP_RE.exec(text);
   if (mTo && mTo.index > 0) {
     return {
       currentPart: text.slice(Math.max(0, mTo.index - 80), mTo.index),
-      wantedPart: text.slice(mTo.index + mTo[0].length, mTo.index + mTo[0].length + 120),
+      wantedPart: text.slice(mTo.index + mTo[0].length, mTo.index + mTo[0].length + 140),
     };
   }
 
@@ -477,8 +660,7 @@ function extractHrmsId(text: string): string | undefined {
 }
 
 function extractCategory(text: string): { category: SocialCategory; found: boolean } {
-  // Check labeled first to avoid colliding with station code "SC" / "ST"
-  const labeled = text.match(/(?:cat(?:egory)?|caste|community|roster)[\s:.\-]*(ur|gen(?:eral)?|obc|sc|st|ews)\b/i);
+  const labeled = text.match(/(?:cat(?:egory)?|caste|community|roster)[\s:=\-–.]*(ur|gen(?:eral)?|obc|sc|st|ews)\b/i);
   if (labeled) {
     const val = labeled[1].toUpperCase();
     if (val === 'GEN' || val === 'GENERAL') return { category: 'UR', found: true };
@@ -487,7 +669,6 @@ function extractCategory(text: string): { category: SocialCategory; found: boole
   if (/\b(?:OBC)\b/i.test(text)) return { category: 'OBC', found: true };
   if (/\b(?:EWS)\b/i.test(text)) return { category: 'EWS', found: true };
   if (/\b(?:UR|GENERAL)\b/i.test(text)) return { category: 'UR', found: true };
-  // For SC/ST unanchored, require uppercase or slash combo like "SC/ST"
   if (/(?<![A-Za-z])SC(?![A-Za-z])/.test(text) && !/\b(?:SC\s+div|SCR|secunderabad)\b/i.test(text)) {
     return { category: 'SC', found: true };
   }
@@ -498,21 +679,27 @@ function extractCategory(text: string): { category: SocialCategory; found: boole
 }
 
 function extractGradePay(text: string, defaultGp?: string): { gradePay: string; found: boolean } {
-  // Explicit GP pattern: "GP 4200", "GP-2800", "Grade Pay: 1900", "GP ₹1800"
-  const gpMatch = text.match(/(?:grade\s*pay|g\.?p\.?)[\s:₹.\-]*(1800|1900|2000|2400|2800|4200|4600|4800|5400)\b/i);
+  // 1. Explicit GP or Level/GP combo: "GP 4200", "GRADE PAY - 4200 Level-6", "(Level 5/2800)"
+  const gpMatch = text.match(/(?:grade\s*pay|g\.?p\.?|level\s*[\-]?\s*\d{1,2}\s*\/)[\s:₹.\-]*(1800|1900|2000|2400|2800|4200|4600|4800|5400)\b/i);
   if (gpMatch) return { gradePay: gpMatch[1], found: true };
 
-  // Bare 4-digit GP if accompanied by "basic"/"salary"/"pay" or standalone common GP
-  const bareGp = text.match(/\b(1800|1900|2000|2400|2800|4200|4600|4800|5400)\s*(?:gp|grade\s*pay)?\b/i);
+  // 2. Basic Pay mapping (e.g. "BASIC PAY - 29,200" -> 2800, "35400" -> 4200)
+  const basicMatch = text.match(/(?:basic(?:\s*pay)?|pay)[\s:=₹\-–]*([1-5]\d,?\d{3})\b/i);
+  if (basicMatch) {
+    const bp = basicMatch[1].replace(/,/g, '');
+    if (BASIC_PAY_TO_GP[bp]) return { gradePay: BASIC_PAY_TO_GP[bp], found: true };
+  }
+
+  // 3. Bare 4-digit GP
+  const bareGp = text.match(/\b(1800|1900|2000|2400|2800|4200|4600|4800|5400)\s*(?:gp|grade\s*pay|level)?\b/i);
   if (bareGp && !/\b(?:18|19|20)\d{2}\s*(?:am|pm|hrs)\b/i.test(bareGp[0])) {
-    // Reject obvious year values like 2000 when "year"/"2000 batch"
     const num = bareGp[1];
     if (num !== '2000' || /gp|pay|level|grade/i.test(text)) {
       return { gradePay: num, found: true };
     }
   }
 
-  // Pay Level: "Level 6", "Level-2", "L-1", "L5", "Group D"
+  // 4. Pay Level: "Level 6", "Level-2", "L-1", "L5", "Group D"
   const lvlMatch = text.match(/(?:pay\s*level|level|(?<![a-z])l[\s-]?)(10|[1-9])\b/i);
   if (lvlMatch && PAY_LEVEL_TO_GP[lvlMatch[1]]) {
     return { gradePay: PAY_LEVEL_TO_GP[lvlMatch[1]], found: true };
@@ -524,11 +711,38 @@ function extractGradePay(text: string, defaultGp?: string): { gradePay: string; 
   return { gradePay: defaultGp || '1800', found: false };
 }
 
-function extractSenderName(text: string, headerSender?: string, post?: string, division?: string): string {
-  const labeled = text.match(/(?:^|\n)\s*name\s*[:=\-–]\s*([A-Za-z][A-Za-z .]{1,45})/i);
-  if (labeled) {
-    const cleaned = labeled[1].replace(/\s+(?:post|zone|div|mob|hrms|cat|gp).*$/i, '').trim();
-    if (cleaned.length >= 2) return sanitizeEmployeeDisplayName(cleaned.slice(0, 60), post, division);
+function cleanPostLabel(rawPost: string): string {
+  return rawPost
+    .replace(/\(\s*cen[\s\w\/\-]*\)/gi, '')
+    .replace(/\(\s*level[\s\w\/\-,]*\)/gi, '')
+    .replace(/\(\s*gp[\s₹\d\/\-]*\)/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+    .slice(0, 75);
+}
+
+function extractSenderName(lines: string[], headerSender?: string, post?: string, division?: string): string {
+  const labeledName = extractLabeledField(lines, /^name\s*[:=\-–]+\s*(.+)$/i);
+  const cleanedName = labeledName
+    .replace(/\(@[^)]+\)/g, '')
+    .replace(/\s+(?:post|zone|div|mob|hrms|cat|gp).*$/i, '')
+    .trim();
+
+  const labeledCandidate = extractLabeledField(lines, /^candidate\s*[:=\-–]+\s*(.+)$/i);
+  const cleanedCandidate = labeledCandidate
+    .replace(/\(@[^)]+\)/g, '')
+    .replace(/\([^)]*\)/g, '')
+    .trim();
+
+  // Prefer Candidate if Name is missing or just 2-letter initials like "PL"
+  if (cleanedName.length >= 3 && !/^[A-Z]{2}$/.test(cleanedName)) {
+    return sanitizeEmployeeDisplayName(cleanedName.slice(0, 60), post, division);
+  }
+  if (cleanedCandidate.length >= 2) {
+    return sanitizeEmployeeDisplayName(cleanedCandidate.slice(0, 60), post, division);
+  }
+  if (cleanedName.length >= 2) {
+    return sanitizeEmployeeDisplayName(cleanedName.slice(0, 60), post, division);
   }
   if (headerSender) {
     const cleanHeader = headerSender.replace(/[^\w\s.+()-]/g, '').trim();
@@ -559,10 +773,6 @@ export function computeContentHash(post: {
   return crypto.createHash('sha256').update(payload).digest('hex');
 }
 
-/**
- * Semantic fingerprint independent of wording, emojis, or timestamps.
- * Prevents duplicate entries when the same employee reposts their transfer request.
- */
 export function computeDedupKey(post: {
   hrmsId?: string;
   contactMobile?: string;
@@ -676,7 +886,7 @@ export function parseChatDump(input: {
     if (!POTENTIAL_TRANSFER_CANDIDATE_RE.test(text)) return;
     ambiguousCandidates.push({
       idx,
-      text: text.slice(0, 1200),
+      text: text.slice(0, 1400),
       sender,
       postedAt: (postedAt || new Date()).toISOString(),
       reason,
@@ -690,62 +900,120 @@ export function parseChatDump(input: {
       datedBeforeCutoff++;
       continue;
     }
-    const text = chunk.text.trim();
-    if (text.length < 18) {
+
+    const originalText = chunk.text.trim();
+    if (originalText.length < 18) {
       noiseSkipped++;
       continue;
     }
-    if (NOISE_PATTERNS.some((re) => re.test(text))) {
+    if (NOISE_PATTERNS.some((re) => re.test(originalText))) {
       noiseSkipped++;
       continue;
     }
+
+    const hasDevanagari = /[\u0900-\u097F]/.test(originalText);
+    const normalizedText = normalizeUnicodeText(originalText);
+    const text = transliterateHindiRailwayTerms(normalizedText);
+
     if (!TRANSFER_SIGNAL_RE.test(text)) {
       noiseSkipped++;
-      pushAmbiguous(chunkIdx, text, chunk.sender, chunk.postedAt, 'unparsed');
+      pushAmbiguous(chunkIdx, originalText, chunk.sender, chunk.postedAt, 'unparsed');
       continue;
     }
 
+    const allLines = text.split('\n').map((l) => l.trim()).filter(Boolean);
     const { currentPart, wantedPart } = splitCurrentAndWanted(text);
-    const currentLocs = extractLocationsFromSegment(currentPart);
-    const wantedLocs = extractLocationsFromSegment(wantedPart);
+    const currentLines = currentPart.split('\n').map((l) => l.trim()).filter(Boolean);
+
+    // Explicit labeled location fields strictly from CURRENT part (above Wanted)
+    const labeledZoneVal = extractLabeledField(currentLines, /^zone\s*[:=\-–]+\s*(.+)$/i);
+    const labeledDivVal = extractLabeledField(currentLines, /^(?:division|div|unit|hq)\s*[:=\-–]+\s*(.+)$/i);
+    const labeledStnVal = extractLabeledField(currentLines, /^(?:station|stn|lobby|depot|office)\s*[:=\-–]+\s*(.+)$/i);
+
+    const currentLocs = extractLocationsFromSegment(currentPart, false);
+    const wantedLocs = extractLocationsFromSegment(wantedPart, true);
+
+    // Zone override priority: explicit Zone line > explicit Division line zone tag > inferred from currentPart
+    const explicitZoneFromLine =
+      (labeledZoneVal ? resolveZoneFromText(labeledZoneVal) : null) ||
+      (labeledDivVal ? resolveZoneFromText(labeledDivVal) : null);
+
+    let zone = '';
+    if (explicitZoneFromLine) {
+      zone = explicitZoneFromLine.zone;
+    } else if (currentLocs.zones[0]) {
+      zone = currentLocs.zones[0];
+    } else if (labeledZoneVal && labeledZoneVal.length >= 2 && labeledZoneVal.length <= 45) {
+      zone = labeledZoneVal;
+    }
+
+    // Division priority: explicit labeled Division (cleaned of "(SER)" / "(WR)") -> disambiguated canonical division
+    let division = 'Unspecified';
+    if (labeledDivVal) {
+      const divNoZoneTag = labeledDivVal.replace(/\([^)]*\)/g, '').replace(/\b(?:nr|nwr|ncr|ner|nfr|wr|wcr|cr|er|ecr|ecor|sr|scr|scor|ser|secr|swr|mrk)\b/gi, '').trim();
+      const matchedInDivLine = extractLocationsFromSegment(labeledDivVal, false).divisions[0];
+      if (/hq\b/i.test(divNoZoneTag)) {
+        // Keep exact HQ label like "Kolkata HQ"
+        division = cleanLabelValue(divNoZoneTag).slice(0, 60);
+      } else if (matchedInDivLine) {
+        division = zone ? disambiguateDivisionForZone(matchedInDivLine, zone) : matchedInDivLine;
+      } else if (divNoZoneTag.length >= 2) {
+        division = cleanLabelValue(divNoZoneTag).slice(0, 60);
+      }
+    } else if (currentLocs.divisions[0]) {
+      division = zone ? disambiguateDivisionForZone(currentLocs.divisions[0], zone) : currentLocs.divisions[0];
+    }
+
+    // Station priority: explicit labeled Station (e.g. "चर्चगेट HQ" -> "Churchgate HQ") > station code
+    let station = 'Unspecified';
+    if (labeledStnVal) {
+      station = cleanLabelValue(labeledStnVal).slice(0, 60) || 'Unspecified';
+    } else if (currentLocs.stations[0]) {
+      station = currentLocs.stations[0];
+    }
 
     // If no wanted zone extracted from wantedPart, check if currentPart had 2+ zones and text mentions "to"
-    if (wantedLocs.zones.length === 0 && currentLocs.zones.length >= 2 && /\b(?:to|want|need|chahiye|->|→)\b/i.test(text)) {
+    if (wantedLocs.zones.length === 0 && !wantedPart && currentLocs.zones.length >= 2 && /\b(?:to|want|need|chahiye|->|→)\b/i.test(text)) {
       wantedLocs.zones.push(...currentLocs.zones.slice(1));
-      currentLocs.zones.splice(1);
     }
 
-    // Short-circuit BEFORE post/GP/mobile extraction if no railway zone/division/station was found anywhere
-    if (!currentLocs.zones[0] && wantedLocs.zones.length === 0) {
+    // Short-circuit if ZERO railway zone/division/station found anywhere
+    if (!zone && wantedLocs.zones.length === 0 && wantedLocs.divisions.length === 0) {
       noiseSkipped++;
-      pushAmbiguous(chunkIdx, text, chunk.sender, chunk.postedAt, 'unparsed');
+      pushAmbiguous(chunkIdx, originalText, chunk.sender, chunk.postedAt, 'unparsed');
       continue;
     }
 
-    // Extract post, department & grade pay
-    const postRes = resolvePostAndDepartment(text);
-    const deptLabelMatch = text.match(/(?:dept|department)[\s:.\-]*([A-Za-z &()]{3,35})/i);
-    const department = normalizeDepartment(
-      postRes?.department || (deptLabelMatch ? deptLabelMatch[1].trim() : 'Operating (Traffic)')
-    );
-    const post = postRes?.post || 'Unspecified';
+    // Labeled Post & Department extraction (NEVER throw away unrecognized Post!)
+    const labeledPostRaw = extractLabeledField(allLines, /^(?:post|designation|cadre)\s*[:=\-–]+\s*(.+)$/i);
+    const cleanedLabeledPost = cleanPostLabel(labeledPostRaw);
+    const postRes =
+      (cleanedLabeledPost ? resolvePostAndDepartment(cleanedLabeledPost) : null) ||
+      resolvePostAndDepartment(text);
+
+    const labeledDeptRaw = extractLabeledField(allLines, /^(?:department|dept)\s*[:=\-–]+\s*(.+)$/i);
+    const rawDeptCandidate = labeledDeptRaw || postRes?.department || 'Operating (Traffic)';
+    const normDept = normalizeDepartment(rawDeptCandidate);
+    const department =
+      normDept && normDept !== 'Unspecified'
+        ? normDept.slice(0, 60)
+        : rawDeptCandidate.slice(0, 60) || 'Operating (Traffic)';
+
+    const post = postRes?.post || cleanedLabeledPost || 'Unspecified';
     const gpRes = extractGradePay(text, postRes?.defaultGradePay);
     const catRes = extractCategory(text);
     const contactMobile = extractMobile(text);
     const hrmsId = extractHrmsId(text);
-    const zone = currentLocs.zones[0] || '';
-    const division = currentLocs.divisions[0] || 'Unspecified';
-    const station = currentLocs.stations[0] || 'Unspecified';
-    const senderName = extractSenderName(text, chunk.sender, post, division);
+    const senderName = extractSenderName(allLines, chunk.sender, post, division);
 
     // Calculate honest confidence score
     let confidence = 10;
     const warnings: string[] = [];
     if (zone) confidence += 25;
     else warnings.push('Current zone missing — please verify');
-    if (wantedLocs.zones.length > 0) confidence += 25;
+    if (wantedLocs.zones.length > 0 || wantedLocs.divisions.length > 0) confidence += 25;
     else warnings.push('Wanted zone missing — please edit');
-    if (postRes) confidence += 15;
+    if (postRes || cleanedLabeledPost) confidence += 15;
     else warnings.push('Post/designation inferred');
     if (gpRes.found) confidence += 15;
     else warnings.push('Grade Pay defaulted');
@@ -753,7 +1021,7 @@ export function parseChatDump(input: {
     else warnings.push('No 10-digit mobile found');
 
     const finalZone = zone || 'None';
-    const rawSnippet = text.slice(0, 1950);
+    const rawSnippet = originalText.slice(0, 1950);
 
     const hash = computeContentHash({
       contactMobile,
@@ -785,8 +1053,16 @@ export function parseChatDump(input: {
     seenDedupKeys.add(dedupKey);
 
     const finalConfidence = Math.min(100, confidence);
-    if (finalConfidence < 65) {
-      pushAmbiguous(chunkIdx, text, chunk.sender, chunk.postedAt, 'low_confidence');
+    const needsAiRefinement =
+      post === 'Unspecified' ||
+      division === 'Unspecified' ||
+      finalZone === 'None' ||
+      wantedLocs.zones.length === 0 ||
+      hasDevanagari ||
+      finalConfidence < 75;
+
+    if (needsAiRefinement) {
+      pushAmbiguous(chunkIdx, originalText, chunk.sender, chunk.postedAt, 'low_confidence');
     }
 
     posts.push({
