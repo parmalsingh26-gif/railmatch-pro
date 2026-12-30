@@ -162,3 +162,26 @@ export const updateTransferStatus = async (req: AuthRequest, res: Response, next
     next(err);
   }
 };
+
+export const updateUserPreferences = async (req: AuthRequest, res: Response, next: any) => {
+  try {
+    const preferredWorkspace = String(req.body?.preferredWorkspace || '').toLowerCase();
+    if (!['mutual', 'ta', 'office'].includes(preferredWorkspace)) {
+      return res.status(400).json({ message: 'preferredWorkspace must be mutual, ta, or office.' });
+    }
+    const updated = await User.findByIdAndUpdate(
+      req.user!.userId,
+      { $set: { preferredWorkspace } },
+      { new: true, select: 'preferredWorkspace' }
+    ).lean();
+    if (!updated) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+    return res.json({
+      success: true,
+      preferredWorkspace: updated.preferredWorkspace || preferredWorkspace,
+    });
+  } catch (err: any) {
+    next(err);
+  }
+};

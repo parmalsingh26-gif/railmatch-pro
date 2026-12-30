@@ -18,7 +18,10 @@ import {
   FilePenLine,
   Info,
   Layers,
+  ArrowLeftRight,
+  Star,
 } from 'lucide-react';
+import type { WorkspaceId } from '../../config/workspaces';
 
 const CITY_PRESETS = [
   { label: 'Jaipur Division', query: 'Jaipur', sub: 'NWR • + Ajmer, Kota, Bikaner' },
@@ -49,6 +52,8 @@ interface CommandSearchModalProps {
   onOpenChange: (open: boolean) => void;
   onRunSearch: (query: string) => void;
   onNavigate: (tab: string) => void;
+  onSwitchWorkspace?: (ws: WorkspaceId) => void;
+  defaultWorkspace?: WorkspaceId;
   onRequireAuth: (mode: 'login' | 'register') => void;
   isLoggedIn: boolean;
 }
@@ -58,6 +63,8 @@ export const CommandSearchModal: React.FC<CommandSearchModalProps> = ({
   onOpenChange,
   onRunSearch,
   onNavigate,
+  onSwitchWorkspace,
+  defaultWorkspace = 'mutual',
   onRequireAuth,
   isLoggedIn,
 }) => {
@@ -175,6 +182,41 @@ export const CommandSearchModal: React.FC<CommandSearchModalProps> = ({
                     </Command.Item>
                   </Command.Group>
                 )}
+
+                <Command.Group heading="Switch Workspace (IRMutual Suite)">
+                  {(
+                    [
+                      { id: 'mutual' as WorkspaceId, label: 'Mutual Transfer Suite', icon: ArrowLeftRight, sub: 'Alt+1' },
+                      { id: 'ta' as WorkspaceId, label: 'TA & Contingency Studio', icon: FileSpreadsheet, sub: 'Alt+2' },
+                      { id: 'office' as WorkspaceId, label: 'Office Letter & Dak Studio', icon: FilePenLine, sub: 'Alt+3' },
+                    ]
+                  ).map((ws) => {
+                    const Icon = ws.icon;
+                    return (
+                      <Command.Item
+                        key={ws.id}
+                        value={`workspace switch ${ws.label}`}
+                        onSelect={() => {
+                          onOpenChange(false);
+                          if (onSwitchWorkspace) onSwitchWorkspace(ws.id);
+                          else onNavigate(ws.id === 'ta' ? 'ta-studio' : ws.id === 'office' ? 'office-letters' : 'explore');
+                        }}
+                        className="flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-sm font-semibold text-[#141C1B] dark:text-[#F4F1EA] data-[selected=true]:bg-[#E4F2ED]/85 dark:data-[selected=true]:bg-teal-500/15 cursor-pointer"
+                      >
+                        <span className="flex items-center gap-2.5">
+                          <Icon size={15} className="text-[#0D6B5E] dark:text-teal-400 shrink-0" />
+                          <span>{ws.label}</span>
+                          {defaultWorkspace === ws.id && (
+                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[9px] font-bold">
+                              <Star size={9} className="fill-amber-400 text-amber-500" /> Home
+                            </span>
+                          )}
+                        </span>
+                        <span className="font-mono text-[10px] text-[#78807C]">{ws.sub}</span>
+                      </Command.Item>
+                    );
+                  })}
+                </Command.Group>
 
                 <Command.Group heading="Quick City & Division Searches">
                   {CITY_PRESETS.map((city) => (

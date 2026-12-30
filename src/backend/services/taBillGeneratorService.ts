@@ -1447,7 +1447,11 @@ export async function buildPdfBuffer(params: ExcelBuildParams): Promise<Buffer> 
   return Buffer.concat(chunks);
 }
 
-export async function buildZipBundleBuffer(params: ExcelBuildParams, baseName: string): Promise<Buffer> {
+export async function buildZipBundleBuffer(
+  params: ExcelBuildParams,
+  baseName: string,
+  receiptAttachments?: Array<{ filename: string; buffer: Buffer }>
+): Promise<Buffer> {
   const [xlsxBuffer, pdfBuf] = await Promise.all([
     buildExcelBuffer(params),
     buildPdfBuffer(params),
@@ -1455,6 +1459,16 @@ export async function buildZipBundleBuffer(params: ExcelBuildParams, baseName: s
   const zip = new JSZip();
   zip.file(`${baseName}.xlsx`, xlsxBuffer);
   zip.file(`${baseName}.pdf`, pdfBuf);
+  if (Array.isArray(receiptAttachments) && receiptAttachments.length > 0) {
+    const folder = zip.folder('Receipts');
+    receiptAttachments.forEach((att, idx) => {
+      const safeName =
+        String(att.filename || `receipt_${idx + 1}.jpg`)
+          .replace(/[^A-Za-z0-9._-]+/g, '_')
+          .slice(0, 80) || `receipt_${idx + 1}.jpg`;
+      folder?.file(`${String(idx + 1).padStart(2, '0')}_${safeName}`, att.buffer);
+    });
+  }
   return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 }
 

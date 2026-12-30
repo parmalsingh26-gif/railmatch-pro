@@ -23,6 +23,10 @@ export interface ITABillHistory extends Document {
   pfNo: string;
   monthYear: string;
   billFormat: 'GA31' | 'WR';
+  billStatus?: 'Draft' | 'Submitted' | 'Accounts Passed' | 'Credited';
+  voucherNo?: string;
+  submittedDate?: string;
+  remarks?: string;
   generatedDate: Date;
   snapshot?: {
     profile: Record<string, any>;
@@ -59,6 +63,14 @@ const taBillHistorySchema = new Schema<ITABillHistory>(
     pfNo: { type: String, default: '' },
     monthYear: { type: String, default: '' },
     billFormat: { type: String, enum: ['GA31', 'WR'], default: 'GA31' },
+    billStatus: {
+      type: String,
+      enum: ['Draft', 'Submitted', 'Accounts Passed', 'Credited'],
+      default: 'Draft',
+    },
+    voucherNo: { type: String, default: '', trim: true, maxlength: 60 },
+    submittedDate: { type: String, default: '', trim: true, maxlength: 30 },
+    remarks: { type: String, default: '', trim: true, maxlength: 300 },
     generatedDate: { type: Date, default: Date.now },
     snapshot: {
       profile: { type: Schema.Types.Mixed },

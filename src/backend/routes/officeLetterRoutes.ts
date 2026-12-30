@@ -77,6 +77,7 @@ router.get('/profile', optionalAuth, async (req: AuthRequest, res: Response, nex
       defaultDepartment: '',
       defaultLetterPrefix: '',
       signatures: [],
+      endorsementPresets: [],
     };
 
     if (req.user?.userId && isDbConnected() && mongoose.Types.ObjectId.isValid(req.user.userId)) {
@@ -95,6 +96,7 @@ router.get('/profile', optionalAuth, async (req: AuthRequest, res: Response, nex
           defaultDepartment: op.defaultDepartment || tr?.department || user.initialAppointment?.department || '',
           defaultLetterPrefix: op.defaultLetterPrefix || '',
           signatures: Array.isArray(op.signatures) ? op.signatures : [],
+          endorsementPresets: Array.isArray(op.endorsementPresets) ? op.endorsementPresets : [],
         };
       }
     }
@@ -122,6 +124,17 @@ router.put('/profile', authenticateJWT, requireDb, async (req: AuthRequest, res:
       'officeProfile.defaultDepartment': String(b.defaultDepartment || '').trim().slice(0, 100),
       'officeProfile.defaultLetterPrefix': String(b.defaultLetterPrefix || '').trim().slice(0, 80),
     };
+
+    if (Array.isArray(b.endorsementPresets)) {
+      update['officeProfile.endorsementPresets'] = b.endorsementPresets
+        .slice(0, 20)
+        .filter((p: any) => p && String(p.label || '').trim() && String(p.copyToText || '').trim())
+        .map((p: any, idx: number) => ({
+          id: String(p.id || `end-${Date.now()}-${idx}`).trim().slice(0, 60),
+          label: String(p.label || '').trim().slice(0, 80),
+          copyToText: String(p.copyToText || '').trim().slice(0, 1000),
+        }));
+    }
 
     const updated = await User.findByIdAndUpdate(
       req.user!.userId,
@@ -237,7 +250,18 @@ router.post('/generate', letterAiLimiter, optionalAuth, async (req: AuthRequest,
           finalContent: drafted.html,
           enclosures: String(b.enclosures || '').trim().slice(0, 2000),
           copyTo: String(b.copyTo || '').trim().slice(0, 2000),
-          status: 'Draft',
+          priority: (['Normal', 'Immediate', 'Most Immediate', 'Time-Bound', 'Confidential'].includes(String(b.priority))
+            ? String(b.priority)
+            : 'Normal') as 'Normal' | 'Immediate' | 'Most Immediate' | 'Time-Bound' | 'Confidential',
+          dueDate: String(b.dueDate || '').trim().slice(0, 30),
+          dispatchStatus: (['Pending', 'Dispatched', 'Replied', 'Closed'].includes(String(b.dispatchStatus))
+            ? String(b.dispatchStatus)
+            : 'Pending') as 'Pending' | 'Dispatched' | 'Replied' | 'Closed',
+          dispatchMode: (['eOffice', 'Email', 'Post', 'Speed Post', 'By Hand'].includes(String(b.dispatchMode))
+            ? String(b.dispatchMode)
+            : 'eOffice') as 'eOffice' | 'Email' | 'Post' | 'Speed Post' | 'By Hand',
+          fileNo: String(b.fileNo || '').trim().slice(0, 120),
+          status: 'Draft' as const,
         });
         savedId = String(doc._id);
       } catch (saveErr) {
@@ -338,6 +362,17 @@ router.post('/history', authenticateJWT, requireDb, async (req: AuthRequest, res
       finalContent: sanitizedContent,
       enclosures: String(b.enclosures || '').trim().slice(0, 2000),
       copyTo: String(b.copyTo || '').trim().slice(0, 2000),
+      priority: (['Normal', 'Immediate', 'Most Immediate', 'Time-Bound', 'Confidential'].includes(String(b.priority))
+        ? String(b.priority)
+        : 'Normal') as 'Normal' | 'Immediate' | 'Most Immediate' | 'Time-Bound' | 'Confidential',
+      dueDate: String(b.dueDate || '').trim().slice(0, 30),
+      dispatchStatus: (['Pending', 'Dispatched', 'Replied', 'Closed'].includes(String(b.dispatchStatus))
+        ? String(b.dispatchStatus)
+        : 'Pending') as 'Pending' | 'Dispatched' | 'Replied' | 'Closed',
+      dispatchMode: (['eOffice', 'Email', 'Post', 'Speed Post', 'By Hand'].includes(String(b.dispatchMode))
+        ? String(b.dispatchMode)
+        : 'eOffice') as 'eOffice' | 'Email' | 'Post' | 'Speed Post' | 'By Hand',
+      fileNo: String(b.fileNo || '').trim().slice(0, 120),
       status: (b.status === 'Final' ? 'Final' : 'Draft') as 'Draft' | 'Final',
     };
 
@@ -358,6 +393,74 @@ router.post('/history', authenticateJWT, requireDb, async (req: AuthRequest, res
     return res.json({ success: true, letter: created, updated: false });
   } catch (err) {
     next(err);
+  }
+});
+
+// PATCH /api/office-letters/history/:id/tracking — update Dak Register dispatch tracking metadata
+router.patch('/history/:id/tracking', authenticateJWT, requireDb, async (req: AuthRequest, res: Response, next: any) => {
+  try {
+    const id = String(req.params.id || '');
+    if (!mongoose.Types.ObjectId.isValid(id)) return res.status(400).json({ message: 'Invalid letter ID.' });
+
+    const letter = await OfficeLetter.findById(id);
+    if (!letter || letter.isDeletedForUser) return res.status(404).json({ message: 'Letter not found.' });
+    if (String(letter.userId) !== req.user!.userId && req.user!.role !== 'admin') {
+      return res.status(403).json({ message: 'Not allowed.' });
+    }
+
+    const b = req.body || {};
+    if (b.dispatchStatus !== undefined && ['Pending', 'Dispatched', 'Replied', 'Closed'].includes(String(b.dispatchStatus))) {
+      letter.dispatchStatus = b.dispatchStatus;
+    }
+    if (b.priority !== undefined && ['Normal', 'Immediate', 'Most Immediate', 'Time-Bound', 'Confidential'].includes(String(b.priority))) {
+      letter.priority = b.priority;
+    }
+    if (b.dispatchMode !== undefined && ['eOffice', 'Email', 'Post', 'Speed Post', 'By Hand'].includes(String(b.dispatchMode))) {
+      letter.dispatchMode = b.dispatchMode;
+    }
+    if (b.folder !== undefined) {
+      letter.folder = normalizeFolder(b.folder);
+    }
+    if (b.dueDate !== undefined) letter.dueDate = String(b.dueDate).trim().slice(0, 30);
+    if (b.fileNo !== undefined) letter.fileNo = String(b.fileNo).trim().slice(0, 120);
+
+    await letter.save();
+    return res.json({ success: true, letter });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/office-letters/next-number — generate sequential official Railway file/letter number
+router.post('/next-number', optionalAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const folder = normalizeFolder(req.body?.folder);
+    const rawPrefix = String(req.body?.prefix || '').trim().replace(/\/+$/, '');
+    const year = new Date().getFullYear();
+
+    let prefix = rawPrefix;
+    let seq = 1;
+
+    if (req.user?.userId && isDbConnected() && mongoose.Types.ObjectId.isValid(req.user.userId)) {
+      const userDoc = await User.findById(req.user.userId).select('officeProfile.defaultLetterPrefix').lean();
+      if (!prefix && (userDoc as any)?.officeProfile?.defaultLetterPrefix) {
+        prefix = String((userDoc as any).officeProfile.defaultLetterPrefix).trim().replace(/\/+$/, '');
+      }
+      const count = await OfficeLetter.countDocuments({
+        userId: new mongoose.Types.ObjectId(req.user.userId),
+        folder,
+        isDeletedForUser: { $ne: true },
+      });
+      seq = count + 1;
+    }
+
+    const basePrefix = prefix || 'IR/EST';
+    const nextNumber = `${basePrefix}/${year}/${folder}-${String(seq).padStart(4, '0')}`;
+    return res.json({ success: true, nextNumber, seq, folder, year });
+  } catch {
+    const folder = normalizeFolder(req.body?.folder);
+    const year = new Date().getFullYear();
+    return res.json({ success: true, nextNumber: `IR/EST/${year}/${folder}-0001`, seq: 1, folder, year });
   }
 });
 

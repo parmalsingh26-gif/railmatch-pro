@@ -22,6 +22,7 @@ export interface UserProfileData {
   spouseGround?: boolean;
   hasQuarters?: boolean;
   hasPendingVigilanceOrDAR?: boolean;
+  preferredWorkspace?: 'mutual' | 'ta' | 'office';
   createdAt?: string;
 }
 

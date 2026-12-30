@@ -56,9 +56,37 @@ import {
   downloadLetterDocx,
   downloadSearchableLetterPDF,
 } from '../lib/letterPdfExport';
+import type { OfficeSubTab, WorkspaceId } from '../config/workspaces';
+import { OfficeNoteSheetPanel } from './office/OfficeNoteSheetPanel';
+import { DakRegisterPanel } from './office/DakRegisterPanel';
 
-type StudioTab = 'draft' | 'templates' | 'history' | 'settings';
+type StudioTab = OfficeSubTab;
 type FolderType = 'GEN' | 'IW' | 'OW';
+
+interface EndorsementPreset {
+  id: string;
+  label: string;
+  copyToText: string;
+}
+
+const ENDORSEMENT_KEY = 'irmutual-office-endorsements-v1';
+const BUILTIN_ENDORSEMENTS: EndorsementPreset[] = [
+  {
+    id: 'builtin-dpo',
+    label: 'DRM(P) / Sr. DPO / Guard File',
+    copyToText: '1. DRM(P) for kind information.\n2. Sr. DPO / Personnel Branch for record.\n3. Guard File / Office Copy.',
+  },
+  {
+    id: 'builtin-mech',
+    label: 'Sr. DME / Ch. OS / Accounts',
+    copyToText: '1. Sr. DME / Branch Officer for information.\n2. Ch. OS & Accounts Section for necessary action.\n3. Office Copy.',
+  },
+  {
+    id: 'builtin-hindi',
+    label: 'राजभाषा प्रतिलिपि',
+    copyToText: '1. वरिष्ठ मंडल कार्मिक अधिकारी को सूचनार्थ।\n2. मुख्य कार्यालय अधीक्षक को आवश्यक कार्रवाई हेतु।\n3. कार्यालय प्रति / गार्ड फ़ाइल।',
+  },
+];
 
 interface OrgOption {
   val: string;
@@ -106,6 +134,11 @@ interface HistoryLetter {
   enclosures?: string;
   copyTo?: string;
   status: 'Draft' | 'Final';
+  priority?: 'Normal' | 'Immediate' | 'Most Immediate' | 'Time-Bound' | 'Confidential';
+  dueDate?: string;
+  dispatchStatus?: 'Pending' | 'Dispatched' | 'Replied' | 'Closed';
+  dispatchMode?: 'eOffice' | 'Email' | 'Post' | 'Speed Post' | 'By Hand';
+  fileNo?: string;
   isFavorite: boolean;
   createdAt: string;
   updatedAt: string;
@@ -167,7 +200,7 @@ const DEFAULT_PREFS: EditorPrefs = {
   previewZoom: 95,
 };
 
-const DOC_TYPES = ['Letter', 'Memo', 'Note', 'Proposal', 'Office Order', 'Circular', 'D.O. Letter'];
+const DOC_TYPES = ['Letter', 'Memo', 'Note', 'Note-Sheet (DFA)', 'Proposal', 'Office Order', 'Circular', 'D.O. Letter'];
 const LANGUAGES = [
   'English',
   'Hindi',
@@ -308,6 +341,10 @@ interface OfficeLetterStudioProps {
   onBackToMutual: () => void;
   onOpenTAStudio?: () => void;
   onRequireAuth: (mode: 'login' | 'register', reason?: string) => void;
+  activeSubTab?: OfficeSubTab;
+  onSubTabChange?: (tab: OfficeSubTab) => void;
+  newLetterNonce?: number;
+  onSwitchWorkspace?: (ws: WorkspaceId) => void;
   lang?: 'en' | 'hi';
 }
 
@@ -315,12 +352,20 @@ export default function OfficeLetterStudio({
   onBackToMutual,
   onOpenTAStudio,
   onRequireAuth,
+  activeSubTab,
+  onSubTabChange,
+  newLetterNonce = 0,
   lang = 'en',
 }: OfficeLetterStudioProps) {
   const { user } = useUser();
   const hi = lang === 'hi';
 
-  const [studioTab, setStudioTab] = useState<StudioTab>('draft');
+  const [internalTab, setInternalTab] = useState<StudioTab>('draft');
+  const studioTab: StudioTab = activeSubTab ?? internalTab;
+  const setStudioTab = (next: StudioTab) => {
+    setInternalTab(next);
+    if (onSubTabChange) onSubTabChange(next);
+  };
   const [orgOptions, setOrgOptions] = useState<OrgOption[]>(FALLBACK_ORGS);
   const [systemTemplates, setSystemTemplates] = useState<TemplateItem[]>([]);
   const [myTemplates, setMyTemplates] = useState<TemplateItem[]>([]);
@@ -350,6 +395,18 @@ export default function OfficeLetterStudio({
   const [roughPoints, setRoughPoints] = useState('');
   const [enclosures, setEnclosures] = useState('');
   const [copyTo, setCopyTo] = useState('');
+  const [priority, setPriority] = useState<'Normal' | 'Immediate' | 'Most Immediate' | 'Time-Bound' | 'Confidential'>('Normal');
+  const [dueDate, setDueDate] = useState('');
+  const [dispatchMode, setDispatchMode] = useState<'eOffice' | 'Email' | 'Post' | 'Speed Post' | 'By Hand'>('eOffice');
+  const [autoNumbering, setAutoNumbering] = useState(false);
+  const [endorsementPresets, setEndorsementPresets] = useState<EndorsementPreset[]>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(ENDORSEMENT_KEY) || '[]');
+      return Array.isArray(saved) ? saved : [];
+    } catch {
+      return [];
+    }
+  });
   const [bodyHtml, setBodyHtml] = useState(
     '<p>To,</p><p>The Sr. Divisional Personnel Officer,</p><p><b>Sub:</b> Request regarding official matter.</p><p style="text-indent: 40px;">Type directly on this A4 sheet, click a quick Railway template on the left, scan an existing letter, or enter rough points and click <b>Draft Official Letter</b>.</p>'
   );
@@ -504,6 +561,12 @@ export default function OfficeLetterStudio({
           try {
             const localSigs = JSON.parse(localStorage.getItem(LOCAL_SIGS_KEY) || '[]');
             if (Array.isArray(localSigs)) setSignatures(localSigs);
+          } catch {}
+        }
+        if (user && Array.isArray(op.endorsementPresets) && op.endorsementPresets.length > 0) {
+          setEndorsementPresets(op.endorsementPresets);
+          try {
+            localStorage.setItem(ENDORSEMENT_KEY, JSON.stringify(op.endorsementPresets));
           } catch {}
         }
       }
@@ -824,6 +887,10 @@ export default function OfficeLetterStudio({
           folder,
           enclosures,
           copyTo,
+          priority,
+          dueDate,
+          dispatchMode,
+          fileNo: letterNo,
         }),
       });
       if (!ok || !data?.success) {
@@ -909,6 +976,10 @@ export default function OfficeLetterStudio({
           finalContent: currentHtml,
           enclosures,
           copyTo,
+          priority,
+          dueDate,
+          dispatchMode,
+          fileNo: letterNo,
           status,
         }),
       });
@@ -1025,6 +1096,63 @@ export default function OfficeLetterStudio({
     });
     window.open(`mailto:?subject=${encodeURIComponent(subject || docType)}&body=${encodeURIComponent(txt.slice(0, 2000))}`);
   };
+
+  const handleAutoNumber = async () => {
+    setAutoNumbering(true);
+    try {
+      const { ok, data } = await apiFetch('/api/office-letters/next-number', {
+        method: 'POST',
+        body: JSON.stringify({
+          folder,
+          prefix: defaultLetterPrefix || undefined,
+        }),
+      });
+      if (ok && data?.nextNumber) {
+        setLetterNo(data.nextNumber);
+        toast.success(`Generated File/Letter No.: ${data.nextNumber}`);
+      }
+    } finally {
+      setAutoNumbering(false);
+    }
+  };
+
+  const handleSaveEndorsementPreset = async () => {
+    const txt = copyTo.trim();
+    if (!txt) {
+      toast.error('Enter Copy To text first, then save as preset.');
+      return;
+    }
+    const label = txt.split('\n')[0].replace(/^\d+\.\s*/, '').slice(0, 32) || 'Custom Copy To';
+    const next = [{ id: `end-${Date.now()}`, label, copyToText: txt }, ...endorsementPresets].slice(0, 15);
+    setEndorsementPresets(next);
+    try {
+      localStorage.setItem(ENDORSEMENT_KEY, JSON.stringify(next));
+    } catch {}
+    if (user) {
+      await apiFetch('/api/office-letters/profile', {
+        method: 'PUT',
+        body: JSON.stringify({
+          defaultOrgType,
+          customHeader: defaultCustomHeader,
+          bilingualHeader: defaultBilingual,
+          defaultSenderName,
+          defaultDesignation,
+          defaultDepartment,
+          defaultLetterPrefix,
+          endorsementPresets: next,
+        }),
+      }).catch(() => {});
+    }
+    toast.success(`Saved Copy To preset: ${label}`);
+  };
+
+  useEffect(() => {
+    if (!newLetterNonce) return;
+    handleReset();
+    setPriority('Normal');
+    setDueDate('');
+    setStudioTab('draft');
+  }, [newLetterNonce]);
 
   const handleReset = () => {
     setActiveLetterId(null);
@@ -1310,12 +1438,13 @@ export default function OfficeLetterStudio({
             </p>
           </div>
 
-          <div className="flex flex-wrap gap-1.5 bg-black/20 p-1.5 rounded-2xl border border-white/10 self-start lg:self-center">
+          <div className={cn('flex flex-wrap gap-1.5 bg-black/20 p-1.5 rounded-2xl border border-white/10 self-start lg:self-center', onSubTabChange && 'xl:hidden')}>
             {(
               [
                 { id: 'draft', label: hi ? 'ड्राफ्ट व A4' : 'Draft & A4 Studio', icon: FilePenLine },
+                { id: 'notesheet', label: hi ? 'नोट-शीट (DFA)' : 'Note-Sheet (DFA)', icon: FileText },
                 { id: 'templates', label: hi ? 'टेम्पलेट्स' : 'Templates & Sign', icon: BookOpen },
-                { id: 'history', label: hi ? 'इतिहास' : 'Saved History', icon: History },
+                { id: 'history', label: hi ? 'डाक रजिस्टर' : 'Dak Register', icon: History },
                 { id: 'settings', label: hi ? 'लेटरहेड सेटिंग' : 'Settings', icon: Settings2 },
               ] as const
             ).map((tab) => {
@@ -1501,12 +1630,22 @@ export default function OfficeLetterStudio({
               </div>
             )}
 
-            {/* Letter No & Date */}
+            {/* Letter No & Date + Auto # */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
-                <label className="block text-[11px] font-bold text-[#5C625F] dark:text-[#98A29E] mb-1">
-                  Letter / File No.
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-[11px] font-bold text-[#5C625F] dark:text-[#98A29E]">
+                    Letter / File No.
+                  </label>
+                  <button
+                    type="button"
+                    disabled={autoNumbering}
+                    onClick={handleAutoNumber}
+                    className="text-[10px] font-extrabold text-[#1E3A5F] dark:text-sky-300 bg-[#E6EEF7] dark:bg-sky-950/60 px-2 py-0.5 rounded-md cursor-pointer disabled:opacity-50"
+                  >
+                    {autoNumbering ? '…' : 'Auto #'}
+                  </button>
+                </div>
                 <input
                   value={letterNo}
                   onChange={(e) => setLetterNo(e.target.value)}
@@ -1528,6 +1667,47 @@ export default function OfficeLetterStudio({
                   }}
                   className="w-full px-3 py-2 rounded-xl text-xs bg-white dark:bg-black/25 border border-[#0A2E2E]/12 dark:border-white/12 outline-none"
                 />
+              </div>
+            </div>
+
+            {/* Priority, Due Date & Mode (for Dak Register tracking) */}
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label className="block text-[10px] font-bold text-[#5C625F] mb-1">Priority</label>
+                <select
+                  value={priority}
+                  onChange={(e) => setPriority(e.target.value as any)}
+                  className="w-full px-2 py-1.5 rounded-xl text-[11px] font-semibold bg-white dark:bg-black/25 border border-[#0A2E2E]/12 outline-none"
+                >
+                  <option value="Normal">Normal</option>
+                  <option value="Immediate">Immediate</option>
+                  <option value="Most Immediate">Most Immediate</option>
+                  <option value="Time-Bound">Time-Bound</option>
+                  <option value="Confidential">Confidential</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold text-[#5C625F] mb-1">Reply Due</label>
+                <input
+                  type="date"
+                  value={dueDate}
+                  onChange={(e) => setDueDate(e.target.value)}
+                  className="w-full px-2 py-1.5 rounded-xl text-[11px] bg-white dark:bg-black/25 border border-[#0A2E2E]/12 outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold text-[#5C625F] mb-1">Mode</label>
+                <select
+                  value={dispatchMode}
+                  onChange={(e) => setDispatchMode(e.target.value as any)}
+                  className="w-full px-2 py-1.5 rounded-xl text-[11px] font-semibold bg-white dark:bg-black/25 border border-[#0A2E2E]/12 outline-none"
+                >
+                  <option value="eOffice">eOffice</option>
+                  <option value="Email">Email</option>
+                  <option value="Post">Post</option>
+                  <option value="Speed Post">Speed Post</option>
+                  <option value="By Hand">By Hand</option>
+                </select>
               </div>
             </div>
 
@@ -1667,22 +1847,45 @@ export default function OfficeLetterStudio({
               />
             </div>
 
-            {/* Enclosures & Copy To */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <textarea
-                rows={2}
-                value={enclosures}
-                onChange={(e) => setEnclosures(e.target.value)}
-                placeholder="Enclosures (संलग्नक)"
-                className="w-full px-3 py-2 rounded-xl text-xs bg-white dark:bg-black/25 border border-[#0A2E2E]/12 dark:border-white/12 outline-none resize-none"
-              />
-              <textarea
-                rows={2}
-                value={copyTo}
-                onChange={(e) => setCopyTo(e.target.value)}
-                placeholder="Copy To (प्रतिलिपि — e.g. DRM, Sr. DEE)"
-                className="w-full px-3 py-2 rounded-xl text-xs bg-white dark:bg-black/25 border border-[#0A2E2E]/12 dark:border-white/12 outline-none resize-none"
-              />
+            {/* Enclosures & Copy To + Endorsement Presets */}
+            <div className="space-y-1.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <textarea
+                  rows={2}
+                  value={enclosures}
+                  onChange={(e) => setEnclosures(e.target.value)}
+                  placeholder="Enclosures (संलग्नक)"
+                  className="w-full px-3 py-2 rounded-xl text-xs bg-white dark:bg-black/25 border border-[#0A2E2E]/12 dark:border-white/12 outline-none resize-none"
+                />
+                <textarea
+                  rows={2}
+                  value={copyTo}
+                  onChange={(e) => setCopyTo(e.target.value)}
+                  placeholder="Copy To (प्रतिलिपि — e.g. DRM, Sr. DEE)"
+                  className="w-full px-3 py-2 rounded-xl text-xs bg-white dark:bg-black/25 border border-[#0A2E2E]/12 dark:border-white/12 outline-none resize-none"
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-1">
+                {[...BUILTIN_ENDORSEMENTS, ...endorsementPresets].map((ep) => (
+                  <button
+                    key={ep.id}
+                    type="button"
+                    onClick={() => setCopyTo(ep.copyToText)}
+                    className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#E6EEF7] dark:bg-sky-950/60 text-[#1E3A5F] dark:text-sky-200 hover:opacity-85 cursor-pointer"
+                  >
+                    + {ep.label}
+                  </button>
+                ))}
+                {copyTo.trim() && (
+                  <button
+                    type="button"
+                    onClick={handleSaveEndorsementPreset}
+                    className="text-[10px] font-bold px-2 py-0.5 rounded-full border border-[#1E3A5F]/25 text-[#1E3A5F] dark:text-sky-300 cursor-pointer"
+                  >
+                    Save Copy-To Preset
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* Optional Logo & Watermark Accordion */}
@@ -2235,144 +2438,46 @@ export default function OfficeLetterStudio({
         </div>
       )}
 
-      {/* TAB 3: SAVED HISTORY */}
-      {studioTab === 'history' && (
-        <div className="glass-porcelain rounded-3xl p-5 space-y-4 border border-[#0A2E2E]/10 dark:border-white/10">
-          {!user ? (
-            <div className="py-16 text-center space-y-3">
-              <div className="w-12 h-12 rounded-2xl bg-[#E4F2ED] text-[#0A2E2E] flex items-center justify-center mx-auto">
-                <Lock size={22} />
-              </div>
-              <h3 className="font-display text-xl font-semibold text-[#0A2E2E] dark:text-white">
-                Sign In to Access Saved Letters
-              </h3>
-              <p className="text-xs text-[#5C625F] dark:text-[#98A29E] max-w-md mx-auto">
-                Drafting, scanning, printing &amp; exporting work for everyone. Create or sign into your free IRMutual account to store and organize your letter history securely.
-              </p>
-              <button
-                type="button"
-                onClick={() => onRequireAuth('login', 'Sign in to access your saved Office Letter History.')}
-                className="px-6 py-2.5 rounded-xl bg-[#0A2E2E] text-[#FBF8F3] text-xs font-extrabold cursor-pointer"
-              >
-                Sign In / Register Free
-              </button>
-            </div>
-          ) : (
-            <>
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative flex-1 min-w-[200px]">
-                  <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#5C625F]" />
-                  <input
-                    value={histSearch}
-                    onChange={(e) => setHistSearch(e.target.value)}
-                    placeholder="Search subject, receiver or file number…"
-                    className="w-full pl-9 pr-3 py-2 rounded-xl text-xs bg-white dark:bg-black/25 border border-[#0A2E2E]/12 outline-none"
-                  />
-                </div>
-                <select
-                  value={histFolder}
-                  onChange={(e) => setHistFolder(e.target.value as any)}
-                  className="px-3 py-2 rounded-xl text-xs bg-white dark:bg-black/25 border border-[#0A2E2E]/12 outline-none"
-                >
-                  <option value="ALL">All Folders</option>
-                  <option value="GEN">General</option>
-                  <option value="IW">Inward (IW)</option>
-                  <option value="OW">Outward (OW)</option>
-                </select>
-                <select
-                  value={histSort}
-                  onChange={(e) => setHistSort(e.target.value as any)}
-                  className="px-3 py-2 rounded-xl text-xs bg-white dark:bg-black/25 border border-[#0A2E2E]/12 outline-none"
-                >
-                  <option value="newest">Newest First</option>
-                  <option value="oldest">Oldest First</option>
-                </select>
-                <button
-                  type="button"
-                  onClick={() => setHistFavOnly((v) => !v)}
-                  className={cn(
-                    'px-3 py-2 rounded-xl text-xs font-bold border inline-flex items-center gap-1 cursor-pointer',
-                    histFavOnly
-                      ? 'bg-amber-100 border-amber-300 text-amber-900'
-                      : 'bg-white dark:bg-white/5 border-[#0A2E2E]/12 text-[#5C625F]'
-                  )}
-                >
-                  <Star size={13} className={histFavOnly ? 'fill-amber-500 text-amber-500' : ''} /> Starred
-                </button>
-                <button
-                  type="button"
-                  onClick={loadHistory}
-                  className="px-3 py-2 rounded-xl glass-chip text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <RefreshCw size={13} className={historyLoading ? 'animate-spin' : ''} /> Refresh
-                </button>
-              </div>
+      {/* TAB: NOTE-SHEET (DFA) */}
+      {studioTab === 'notesheet' && (
+        <OfficeNoteSheetPanel
+          defaultHeader={orgHeaderLines.join('\n') || customHeader || 'INDIAN RAILWAYS\nESTABLISHMENT BRANCH'}
+          defaultSenderName={senderName}
+          defaultDesignation={designation}
+          defaultFileNo={letterNo}
+          onOpenInEditor={(payload) => {
+            setDocType(payload.docType);
+            setLetterNo(payload.letterNo);
+            setSubject(payload.subject);
+            setReference(payload.reference);
+            setRoughPoints(payload.roughPoints);
+            setLanguage(payload.language);
+            lastSyncedHtmlRef.current = '';
+            setBodyHtml(sanitizeClientHtml(payload.bodyHtml));
+            setStudioTab('draft');
+            toast.success('Note-Sheet opened in A4 Editor for PDF/DOCX export.');
+          }}
+        />
+      )}
 
-              {historyLoading ? (
-                <div className="py-12 text-center text-xs text-[#5C625F]">Loading saved letters…</div>
-              ) : filteredHistory.length === 0 ? (
-                <div className="py-12 text-center text-xs text-[#5C625F]">No saved letters match this filter yet.</div>
-              ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {filteredHistory.map((item) => (
-                    <div
-                      key={item._id}
-                      className="rounded-2xl bg-white dark:bg-black/25 border border-[#0A2E2E]/10 dark:border-white/10 p-4 flex flex-col gap-2"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-[#E4F2ED] dark:bg-teal-950/60 text-[#0A2E2E] dark:text-teal-200">
-                              {item.folder} • {item.docType}
-                            </span>
-                            {item.letterNo && (
-                              <span className="text-[10px] font-mono text-[#0D6B5E] dark:text-teal-300 truncate">
-                                {item.letterNo}
-                              </span>
-                            )}
-                          </div>
-                          <h3 className="text-sm font-extrabold text-[#0A2E2E] dark:text-white mt-1 line-clamp-1">
-                            {item.subject}
-                          </h3>
-                          <p className="text-[11px] text-[#5C625F] truncate">
-                            To: {item.receiverName || '—'} · {item.letterDate || new Date(item.createdAt).toLocaleDateString('en-IN')}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleToggleFav(item._id)}
-                          className="cursor-pointer p-1"
-                        >
-                          <Star
-                            size={15}
-                            className={item.isFavorite ? 'fill-amber-400 text-amber-400' : 'text-slate-300 hover:text-amber-400'}
-                          />
-                        </button>
-                      </div>
-                      <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#0A2E2E]/6 dark:border-white/8">
-                        <button
-                          type="button"
-                          onClick={() => handleOpenFromHistory(item)}
-                          className="px-3 py-1.5 rounded-lg bg-[#0A2E2E] text-[#FBF8F3] text-xs font-bold cursor-pointer"
-                        >
-                          Open in A4 Studio
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteHistory(item._id)}
-                          className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
-                          title="Remove from history"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </>
-          )}
-        </div>
+      {/* TAB 3: IW/OW DAK REGISTER & DISPATCH TRACKER */}
+      {studioTab === 'history' && (
+        <DakRegisterPanel
+          isLoggedIn={Boolean(user)}
+          loading={historyLoading}
+          letters={historyList}
+          onRequireAuth={() =>
+            onRequireAuth('login', 'Sign in to access your IW/OW Dak Register & Saved Letters.')
+          }
+          onOpenLetter={handleOpenFromHistory}
+          onToggleFavorite={handleToggleFav}
+          onDeleteLetter={handleDeleteHistory}
+          onTrackingUpdated={(id, patch) => {
+            setHistoryList((prev) =>
+              prev.map((item) => (item._id === id ? { ...item, ...patch } : item))
+            );
+          }}
+        />
       )}
 
       {/* TAB 4: LETTERHEAD & EDITOR SETTINGS */}

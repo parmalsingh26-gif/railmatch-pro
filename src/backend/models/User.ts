@@ -27,6 +27,7 @@ export interface IUser extends Document {
   failedLoginAttempts: number;
   lockUntil?: Date | null;
   lastLoginAt?: Date;
+  preferredWorkspace?: 'mutual' | 'ta' | 'office';
   taProfile?: {
     basicPay?: string;
     payLevel?: string;
@@ -36,6 +37,19 @@ export interface IUser extends Document {
     headquarter?: string;
     billUnit?: string;
     billFormatPreference?: 'GA31' | 'WR';
+    savedRoutes?: Array<{
+      id: string;
+      label: string;
+      trainNo?: string;
+      from: string;
+      to: string;
+      depTime?: string;
+      arrTime?: string;
+      returnTrainNo?: string;
+      returnDepTime?: string;
+      returnArrTime?: string;
+      purpose?: string;
+    }>;
   };
   officeProfile?: {
     defaultOrgType?: string;
@@ -46,6 +60,7 @@ export interface IUser extends Document {
     defaultDepartment?: string;
     defaultLetterPrefix?: string;
     signatures?: Array<{ id: string; name: string; designation: string }>;
+    endorsementPresets?: Array<{ id: string; label: string; copyToText: string }>;
   };
   createdAt: Date;
   updatedAt: Date;
@@ -94,6 +109,11 @@ const userSchema = new Schema<IUser>(
     failedLoginAttempts: { type: Number, default: 0 },
     lockUntil: { type: Date, default: null },
     lastLoginAt: { type: Date },
+    preferredWorkspace: {
+      type: String,
+      enum: ['mutual', 'ta', 'office'],
+      default: 'mutual',
+    },
     taProfile: {
       basicPay: { type: String, trim: true, maxlength: 20 },
       payLevel: { type: String, trim: true, maxlength: 20 },
@@ -103,6 +123,21 @@ const userSchema = new Schema<IUser>(
       headquarter: { type: String, trim: true, maxlength: 80 },
       billUnit: { type: String, trim: true, maxlength: 20 },
       billFormatPreference: { type: String, enum: ['GA31', 'WR'], default: 'GA31' },
+      savedRoutes: [
+        {
+          id: { type: String, required: true, trim: true, maxlength: 60 },
+          label: { type: String, required: true, trim: true, maxlength: 80 },
+          trainNo: { type: String, trim: true, maxlength: 20, default: '' },
+          from: { type: String, required: true, trim: true, maxlength: 60 },
+          to: { type: String, required: true, trim: true, maxlength: 60 },
+          depTime: { type: String, trim: true, maxlength: 10, default: '' },
+          arrTime: { type: String, trim: true, maxlength: 10, default: '' },
+          returnTrainNo: { type: String, trim: true, maxlength: 20, default: '' },
+          returnDepTime: { type: String, trim: true, maxlength: 10, default: '' },
+          returnArrTime: { type: String, trim: true, maxlength: 10, default: '' },
+          purpose: { type: String, trim: true, maxlength: 160, default: '' },
+        },
+      ],
     },
     officeProfile: {
       defaultOrgType: { type: String, trim: true, maxlength: 80, default: 'None' },
@@ -117,6 +152,13 @@ const userSchema = new Schema<IUser>(
           id: { type: String, required: true, trim: true, maxlength: 60 },
           name: { type: String, required: true, trim: true, maxlength: 100 },
           designation: { type: String, trim: true, maxlength: 120, default: '' },
+        },
+      ],
+      endorsementPresets: [
+        {
+          id: { type: String, required: true, trim: true, maxlength: 60 },
+          label: { type: String, required: true, trim: true, maxlength: 80 },
+          copyToText: { type: String, required: true, trim: true, maxlength: 1000 },
         },
       ],
     },

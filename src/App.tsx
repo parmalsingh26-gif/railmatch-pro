@@ -36,18 +36,34 @@ import {
   Info,
   Layers,
   Mail,
+  CalendarDays,
+  FileText,
+  Star,
 } from 'lucide-react';
 import type { TransferCardData } from './components/TransferCard';
 import ExploreHome from './components/ExploreHome';
 import NotificationsCenter from './components/NotificationsCenter';
 import AIChatbot from './components/AIChatbot';
 import { BrandLogo } from './components/ui/BrandLogo';
+import { WorkspaceSwitcher, WorkspaceDiscoveryStrip } from './components/WorkspaceSwitcher';
 import { SmoothScrollProvider } from './components/ui/SmoothScrollProvider';
 import { CommandSearchModal } from './components/ui/CommandSearchModal';
 import { UserProvider, useUser } from './context/UserContext';
 import { apiFetch } from './lib/api';
 import { t } from './lib/i18n';
 import { cn } from './lib/cn';
+import {
+  WORKSPACES,
+  WORKSPACE_DISCOVERY_DISMISSED_KEY,
+  getStoredDefaultWorkspace,
+  getWorkspaceDef,
+  inferWorkspaceFromTab,
+  isValidWorkspaceId,
+  setStoredDefaultWorkspace,
+  type OfficeSubTab,
+  type TaSubTab,
+  type WorkspaceId,
+} from './config/workspaces';
 import {
   STATIC_SEO_PATHS,
   resolveSeoMetadataForPath,
@@ -129,6 +145,20 @@ const PROTECTED_TABS = new Set([
 function AppContent() {
   const { user, loading, logout } = useUser();
   const [activeTab, setActiveTab] = useState<string>('explore');
+  const [defaultWorkspace, setDefaultWorkspace] = useState<WorkspaceId>(() => getStoredDefaultWorkspace());
+  const [activeWorkspace, setActiveWorkspace] = useState<WorkspaceId>('mutual');
+  const [taSubTab, setTaSubTab] = useState<TaSubTab>('generator');
+  const [taNewNonce, setTaNewNonce] = useState(0);
+  const [officeSubTab, setOfficeSubTab] = useState<OfficeSubTab>('draft');
+  const [officeNewNonce, setOfficeNewNonce] = useState(0);
+  const [discoveryDismissed, setDiscoveryDismissed] = useState(() => {
+    try {
+      return localStorage.getItem(WORKSPACE_DISCOVERY_DISMISSED_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const userNavigatedRef = useRef(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const accountMenuRef = useRef<HTMLDivElement>(null);
@@ -258,10 +288,23 @@ function AppContent() {
         return;
       }
       setActiveListingId(null);
-      const resolved = resolveSeoPath(window.location.pathname);
+      const urlPath = window.location.pathname;
+      const isRootUntouched = (urlPath === '/' || urlPath === '') && !qParam;
+      if (isRootUntouched && !userNavigatedRef.current) {
+        const pref = getStoredDefaultWorkspace();
+        setDefaultWorkspace(pref);
+        setActiveWorkspace(pref);
+        const targetTab = getWorkspaceDef(pref).defaultTab;
+        setActiveTab(targetTab);
+        const resolvedRoot = resolveSeoPath('/');
+        if (resolvedRoot) updateSeoHead(resolvedRoot.title, resolvedRoot.description, '/');
+        return;
+      }
+      const resolved = resolveSeoPath(urlPath);
       if (resolved) {
         setActiveTab(resolved.tab);
-        updateSeoHead(resolved.title, resolved.description, window.location.pathname);
+        setActiveWorkspace((prev) => inferWorkspaceFromTab(resolved.tab, prev));
+        updateSeoHead(resolved.title, resolved.description, urlPath);
         if (resolved.query) {
           setPendingSearch({ query: resolved.query, nonce: Date.now() });
         } else if (qParam) {
@@ -269,6 +312,7 @@ function AppContent() {
         }
       } else if (qParam) {
         setActiveTab('explore');
+        setActiveWorkspace('mutual');
         setPendingSearch({ query: qParam, nonce: Date.now() });
       }
     };
@@ -276,6 +320,86 @@ function AppContent() {
     window.addEventListener('popstate', applyLocation);
     return () => window.removeEventListener('popstate', applyLocation);
   }, []);
+
+  // Sync user's DB-saved preferredWorkspace after auth resolves
+  useEffect(() => {
+    const pref = user?.preferredWorkspace;
+    if (!pref || !isValidWorkspaceId(pref)) return;
+    setDefaultWorkspace(pref);
+    setStoredDefaultWorkspace(pref);
+    const urlParams = new URLSearchParams(window.location.search);
+    const isRootUntouched =
+      (window.location.pathname === '/' || window.location.pathname === '') && !urlParams.get('q');
+    if (isRootUntouched && !userNavigatedRef.current) {
+      setActiveWorkspace(pref);
+      setActiveTab(getWorkspaceDef(pref).defaultTab);
+    }
+  }, [user?.preferredWorkspace]);
+
+  const dismissDiscovery = () => {
+    setDiscoveryDismissed(true);
+    try {
+      localStorage.setItem(WORKSPACE_DISCOVERY_DISMISSED_KEY, '1');
+    } catch {}
+  };
+
+  const handleSwitchWorkspace = (wsId: WorkspaceId) => {
+    userNavigatedRef.current = true;
+    setActiveWorkspace(wsId);
+    const def = getWorkspaceDef(wsId);
+    setActiveTab(def.defaultTab);
+    if (wsId === 'ta') setTaSubTab('generator');
+    if (wsId === 'office') setOfficeSubTab('draft');
+    dismissDiscovery();
+    setMobileMenuOpen(false);
+    if (window.location.pathname !== def.path) {
+      window.history.pushState({}, '', def.path);
+      const resolved = resolveSeoPath(def.path);
+      if (resolved) updateSeoHead(resolved.title, resolved.description, def.path);
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handlePinDefaultWorkspace = async (wsId: WorkspaceId) => {
+    setDefaultWorkspace(wsId);
+    setStoredDefaultWorkspace(wsId);
+    const def = getWorkspaceDef(wsId);
+    if (user) {
+      apiFetch('/api/users/me/preferences', {
+        method: 'PATCH',
+        body: JSON.stringify({ preferredWorkspace: wsId }),
+      }).catch(() => {});
+    }
+    toast.success(
+      lang === 'hi'
+        ? `${def.nameHi} अब आपका डिफ़ॉल्ट होम (irmutual.in) है!`
+        : `${def.name} pinned as your default home on irmutual.in!`
+    );
+  };
+
+  // Global Alt+1 / Alt+2 / Alt+3 workspace switcher shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!e.altKey || e.metaKey || e.ctrlKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toUpperCase() || '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+        return;
+      }
+      if (e.key === '1') {
+        e.preventDefault();
+        handleSwitchWorkspace('mutual');
+      } else if (e.key === '2') {
+        e.preventDefault();
+        handleSwitchWorkspace('ta');
+      } else if (e.key === '3') {
+        e.preventDefault();
+        handleSwitchWorkspace('office');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
 
   useEffect(() => {
     const goOnline = () => setIsOnline(true);
@@ -294,7 +418,9 @@ function AppContent() {
   };
 
   const handleNavigate = (tab: string) => {
+    userNavigatedRef.current = true;
     setActiveTab(tab);
+    setActiveWorkspace((prev) => inferWorkspaceFromTab(tab, prev));
     setMobileMenuOpen(false);
     const pathEntry = STATIC_SEO_PATHS.find((s) => s.tab === tab);
     if (pathEntry && window.location.pathname !== pathEntry.path) {
@@ -341,14 +467,28 @@ function AppContent() {
     { id: 'forms', label: lang === 'hi' ? 'फॉर्म / PDF' : 'Forms & PDF' },
   ];
 
+  const taNavItems: Array<{ id: TaSubTab; label: string; icon: any }> = [
+    { id: 'generator', label: lang === 'hi' ? 'बिल बिल्डर' : 'Bill Builder', icon: FileSpreadsheet },
+    { id: 'calendar', label: lang === 'hi' ? 'कैलेंडर' : 'Monthly Calendar', icon: CalendarDays },
+    { id: 'history', label: lang === 'hi' ? 'सहेजे गए बिल' : 'Saved Bills', icon: Clock },
+    { id: 'train-status', label: lang === 'hi' ? 'ट्रेन समय' : 'Live Train', icon: Compass },
+    { id: 'rules', label: lang === 'hi' ? 'DA नियम' : 'DA Rules', icon: BookOpen },
+  ];
+
+  const officeNavItems: Array<{ id: OfficeSubTab; label: string; icon: any }> = [
+    { id: 'draft', label: lang === 'hi' ? 'ड्राफ्ट स्टूडियो' : 'Draft Studio', icon: FilePenLine },
+    { id: 'notesheet', label: lang === 'hi' ? 'नोट-शीट (DFA)' : 'Note-Sheet (DFA)', icon: FileText },
+    { id: 'templates', label: lang === 'hi' ? 'टेम्पलेट्स' : 'Templates', icon: BookOpen },
+    { id: 'history', label: lang === 'hi' ? 'डाक रजिस्टर' : 'Dak Register', icon: Layers },
+    { id: 'settings', label: lang === 'hi' ? 'सेटिंग' : 'Settings', icon: ShieldCheck },
+  ];
+
   const drawerItems = [
     { id: 'explore', label: lang === 'hi' ? 'खोज' : 'Explore', icon: Compass },
     { id: 'search', label: lang === 'hi' ? 'ट्रांसफर डायरेक्टरी' : 'Transfer Directory', icon: Search },
     { id: 'matchmaker', label: lang === 'hi' ? 'पारस्परिक मिलान' : 'Mutual Matches', icon: Users },
     { id: 'heatmap', label: lang === 'hi' ? 'ज़ोन विश्लेषण' : 'Zone Analytics', icon: BarChart3 },
     { id: 'forms', label: lang === 'hi' ? 'आवेदन व प्रपत्र (PDF)' : 'Forms & Proformas (PDF)', icon: FileCheck2 },
-    { id: 'ta-studio', label: lang === 'hi' ? 'TA & Contingency बिल स्टूडियो' : 'TA & Contingency Studio', icon: FileSpreadsheet },
-    { id: 'office-letters', label: lang === 'hi' ? 'ऑफिस लेटर व मेमो स्टूडियो' : 'Office Letter Studio', icon: FilePenLine },
     { id: 'calculator', label: lang === 'hi' ? 'वरिष्ठता व वेतन कैलकुलेटर' : 'Seniority & Pay Calc', icon: Calculator },
     { id: 'rules', label: lang === 'hi' ? 'पात्रता जांच' : 'Eligibility Checker', icon: ShieldCheck },
     { id: 'guide', label: lang === 'hi' ? 'नियम मार्गदर्शिका' : 'Rule Guide (IREM)', icon: BookOpen },
@@ -367,15 +507,32 @@ function AppContent() {
       : []),
   ];
 
-  const mobileBottomItems = [
-    { id: 'explore', label: lang === 'hi' ? 'खोज' : 'Explore', icon: Compass },
-    { id: 'search', label: lang === 'hi' ? 'सूची' : 'Directory', icon: Search },
-    { id: 'matchmaker', label: lang === 'hi' ? 'मिलान' : 'Matches', icon: Users },
-    { id: 'heatmap', label: lang === 'hi' ? 'ज़ोन' : 'Zones', icon: BarChart3 },
-    user
-      ? { id: 'chats', label: lang === 'hi' ? 'संदेश' : 'Messages', icon: MessageSquare }
-      : { id: 'profile', label: lang === 'hi' ? 'खाता' : 'Sign In', icon: UserCircle },
-  ];
+  const mobileBottomItems =
+    activeWorkspace === 'ta'
+      ? [
+          { id: 'ta:generator', label: lang === 'hi' ? 'बिल्डर' : 'Builder', icon: FileSpreadsheet },
+          { id: 'ta:calendar', label: lang === 'hi' ? 'कैलेंडर' : 'Calendar', icon: CalendarDays },
+          { id: 'ta:history', label: lang === 'hi' ? 'बिल' : 'Saved', icon: Clock },
+          { id: 'ta:train-status', label: lang === 'hi' ? 'ट्रेन' : 'Trains', icon: Compass },
+          { id: 'ta:rules', label: lang === 'hi' ? 'नियम' : 'Rules', icon: BookOpen },
+        ]
+      : activeWorkspace === 'office'
+        ? [
+            { id: 'office:draft', label: lang === 'hi' ? 'ड्राफ्ट' : 'Draft', icon: FilePenLine },
+            { id: 'office:notesheet', label: lang === 'hi' ? 'नोटशीट' : 'NoteSheet', icon: FileText },
+            { id: 'office:templates', label: lang === 'hi' ? 'टेम्पलेट' : 'Templates', icon: BookOpen },
+            { id: 'office:history', label: lang === 'hi' ? 'डाक' : 'Register', icon: Layers },
+            { id: 'office:settings', label: lang === 'hi' ? 'सेटिंग' : 'Settings', icon: ShieldCheck },
+          ]
+        : [
+            { id: 'explore', label: lang === 'hi' ? 'खोज' : 'Explore', icon: Compass },
+            { id: 'search', label: lang === 'hi' ? 'सूची' : 'Directory', icon: Search },
+            { id: 'matchmaker', label: lang === 'hi' ? 'मिलान' : 'Matches', icon: Users },
+            { id: 'heatmap', label: lang === 'hi' ? 'ज़ोन' : 'Zones', icon: BarChart3 },
+            user
+              ? { id: 'chats', label: lang === 'hi' ? 'संदेश' : 'Messages', icon: MessageSquare }
+              : { id: 'profile', label: lang === 'hi' ? 'खाता' : 'Sign In', icon: UserCircle },
+          ];
 
   const needsAuthGate = !user && PROTECTED_TABS.has(activeTab);
 
@@ -442,92 +599,145 @@ function AppContent() {
                 : 'max-w-full glass-island border-x-0 border-t-0 rounded-none px-4 sm:px-6 lg:px-8'
             )}
           >
-            <div className="flex items-center gap-3 min-w-0 shrink-0">
+            <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 shrink-0">
               <button
                 onClick={() => setMobileMenuOpen(true)}
-                className="w-9 h-9 rounded-xl glass-chip flex items-center justify-center text-[#0A2E2E] dark:text-[#F4F1EA] hover:bg-white transition-colors cursor-pointer"
+                className="w-9 h-9 rounded-xl glass-chip flex items-center justify-center text-[#0A2E2E] dark:text-[#F4F1EA] hover:bg-white transition-colors cursor-pointer shrink-0"
                 aria-label="Open menu"
               >
                 <Menu size={17} />
               </button>
-              <button
-                onClick={() => handleNavigate('explore')}
-                className="flex items-center gap-2.5 text-left cursor-pointer group"
-                aria-label="IRMutual Home"
-              >
-                <span className="hidden sm:inline-flex">
-                  <BrandLogo size={36} showWordmark subtitle="irmutual.in" />
-                </span>
-                <span className="inline-flex sm:hidden">
-                  <BrandLogo size={34} />
-                </span>
-              </button>
+              <WorkspaceSwitcher
+                activeWorkspace={activeWorkspace}
+                defaultWorkspace={defaultWorkspace}
+                onSwitchWorkspace={handleSwitchWorkspace}
+                onPinDefault={handlePinDefaultWorkspace}
+                lang={lang}
+              />
             </div>
 
-            {/* Center Navigation Pills + Distinct TA & Contingency Workspace Switcher */}
+            {/* Center Context-Aware Navigation Pills (Changes per Workspace) */}
             <nav className="hidden xl:flex items-center gap-0.5 min-w-0">
-              {topNavItems.map((item) => {
-                const active = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    onClick={() => handleNavigate(item.id)}
-                    className={cn(
-                      'relative px-2.5 2xl:px-3 py-1.5 rounded-full text-[12px] 2xl:text-[12.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap',
-                      active
-                        ? 'text-[#0A2E2E] dark:text-teal-200'
-                        : 'text-[#5C625F] dark:text-[#98A29E] hover:text-[#0A2E2E] dark:hover:text-white'
-                    )}
-                  >
-                    {active && (
-                      <motion.div
-                        layoutId="topNavGlassPill"
-                        transition={{ type: 'spring', stiffness: 440, damping: 34 }}
-                        className="absolute inset-0 rounded-full bg-[#E4F2ED] dark:bg-teal-500/20 border border-[#0D6B5E]/15 dark:border-teal-400/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]"
-                      />
-                    )}
-                    <span className="relative z-10 whitespace-nowrap">{item.label}</span>
-                  </button>
-                );
-              })}
-              <span className="mx-1 h-5 w-px bg-[#0A2E2E]/12 dark:bg-white/15 shrink-0" aria-hidden="true" />
-              <button
-                type="button"
-                onClick={() => handleNavigate('ta-studio')}
-                className={cn(
-                  'inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11.5px] font-bold transition-all cursor-pointer whitespace-nowrap border',
-                  activeTab === 'ta-studio'
-                    ? 'bg-[#C85A26] text-white border-[#C85A26] shadow-sm'
-                    : 'bg-[#FAEBE2]/85 text-[#9A3F16] border-[#C85A26]/25 hover:bg-[#F5DCCD] dark:bg-amber-950/50 dark:text-amber-200 dark:border-amber-700/40'
-                )}
-              >
-                <FileSpreadsheet size={12.5} />
-                <span>{lang === 'hi' ? 'TA बिल' : 'TA Bill'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleNavigate('office-letters')}
-                className={cn(
-                  'inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11.5px] font-bold transition-all cursor-pointer whitespace-nowrap border',
-                  activeTab === 'office-letters'
-                    ? 'bg-[#0A2E2E] text-[#FBF8F3] border-[#0A2E2E] shadow-sm dark:bg-teal-500 dark:text-[#061D1D]'
-                    : 'bg-[#E4F2ED]/90 text-[#0A2E2E] border-[#0D6B5E]/25 hover:bg-[#d2e9e0] dark:bg-teal-950/50 dark:text-teal-200 dark:border-teal-700/40'
-                )}
-              >
-                <FilePenLine size={12.5} />
-                <span>{lang === 'hi' ? 'लेटर' : 'Office Letters'}</span>
-              </button>
+              {activeWorkspace === 'mutual' &&
+                topNavItems.map((item) => {
+                  const active = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() => handleNavigate(item.id)}
+                      className={cn(
+                        'relative px-3 py-1.5 rounded-full text-[12.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap',
+                        active
+                          ? 'text-[#0A2E2E] dark:text-teal-200'
+                          : 'text-[#5C625F] dark:text-[#98A29E] hover:text-[#0A2E2E] dark:hover:text-white'
+                      )}
+                    >
+                      {active && (
+                        <motion.div
+                          layoutId="topNavGlassPill"
+                          transition={{ type: 'spring', stiffness: 440, damping: 34 }}
+                          className="absolute inset-0 rounded-full bg-[#E4F2ED] dark:bg-teal-500/20 border border-[#0D6B5E]/20 dark:border-teal-400/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]"
+                        />
+                      )}
+                      <span className="relative z-10 whitespace-nowrap">{item.label}</span>
+                    </button>
+                  );
+                })}
+
+              {activeWorkspace === 'ta' &&
+                taNavItems.map((item) => {
+                  const active = activeTab === 'ta-studio' && taSubTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() => {
+                        setActiveTab('ta-studio');
+                        setTaSubTab(item.id);
+                      }}
+                      className={cn(
+                        'relative px-3 py-1.5 rounded-full text-[12.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap',
+                        active
+                          ? 'text-[#9A3F16] dark:text-amber-200'
+                          : 'text-[#5C625F] dark:text-[#98A29E] hover:text-[#9A3F16] dark:hover:text-amber-200'
+                      )}
+                    >
+                      {active && (
+                        <motion.div
+                          layoutId="topNavGlassPill"
+                          transition={{ type: 'spring', stiffness: 440, damping: 34 }}
+                          className="absolute inset-0 rounded-full bg-[#FAEBE2] dark:bg-amber-500/20 border border-[#C85A26]/25 dark:border-amber-400/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.8)]"
+                        />
+                      )}
+                      <span className="relative z-10 whitespace-nowrap">{item.label}</span>
+                    </button>
+                  );
+                })}
+
+              {activeWorkspace === 'office' &&
+                officeNavItems.map((item) => {
+                  const active = activeTab === 'office-letters' && officeSubTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() => {
+                        setActiveTab('office-letters');
+                        setOfficeSubTab(item.id);
+                      }}
+                      className={cn(
+                        'relative px-3 py-1.5 rounded-full text-[12.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap',
+                        active
+                          ? 'text-[#1E3A5F] dark:text-sky-200'
+                          : 'text-[#5C625F] dark:text-[#98A29E] hover:text-[#1E3A5F] dark:hover:text-sky-200'
+                      )}
+                    >
+                      {active && (
+                        <motion.div
+                          layoutId="topNavGlassPill"
+                          transition={{ type: 'spring', stiffness: 440, damping: 34 }}
+                          className="absolute inset-0 rounded-full bg-[#E6EEF7] dark:bg-sky-500/20 border border-[#1E3A5F]/20 dark:border-sky-400/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.8)]"
+                        />
+                      )}
+                      <span className="relative z-10 whitespace-nowrap">{item.label}</span>
+                    </button>
+                  );
+                })}
             </nav>
 
-            {/* Top-Right Controls: Post Transfer, Cmd+K, Language, Dark Mode & Account Dropdown */}
+            {/* Top-Right Controls: Context Primary CTA, Cmd+K, Language, Dark Mode & Account Dropdown */}
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-              <button
-                onClick={() => setQuickPostOpen(true)}
-                className="hidden sm:inline-flex items-center gap-1.5 h-9 px-3 rounded-xl bg-[#C85A26] hover:opacity-90 text-white text-xs font-bold shadow-sm transition-opacity cursor-pointer whitespace-nowrap"
-              >
-                <PlusCircle size={13} />
-                <span>{t(lang, 'postTransfer')}</span>
-              </button>
+              {activeWorkspace === 'ta' ? (
+                <button
+                  onClick={() => {
+                    setActiveTab('ta-studio');
+                    setTaSubTab('generator');
+                    setTaNewNonce((n) => n + 1);
+                  }}
+                  className="hidden sm:inline-flex items-center gap-1.5 h-9 px-3 rounded-xl bg-[#C85A26] hover:opacity-90 text-white text-xs font-bold shadow-sm transition-opacity cursor-pointer whitespace-nowrap"
+                >
+                  <PlusCircle size={13} />
+                  <span>{lang === 'hi' ? 'नया TA बिल' : 'New TA Bill'}</span>
+                </button>
+              ) : activeWorkspace === 'office' ? (
+                <button
+                  onClick={() => {
+                    setActiveTab('office-letters');
+                    setOfficeSubTab('draft');
+                    setOfficeNewNonce((n) => n + 1);
+                  }}
+                  className="hidden sm:inline-flex items-center gap-1.5 h-9 px-3 rounded-xl bg-[#1E3A5F] hover:bg-[#17304f] dark:bg-sky-600 dark:hover:bg-sky-500 text-white text-xs font-bold shadow-sm transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <PlusCircle size={13} />
+                  <span>{lang === 'hi' ? 'नया लेटर' : 'New Letter'}</span>
+                </button>
+              ) : (
+                <button
+                  onClick={() => setQuickPostOpen(true)}
+                  className="hidden sm:inline-flex items-center gap-1.5 h-9 px-3 rounded-xl bg-[#C85A26] hover:opacity-90 text-white text-xs font-bold shadow-sm transition-opacity cursor-pointer whitespace-nowrap"
+                >
+                  <PlusCircle size={13} />
+                  <span>{t(lang, 'postTransfer')}</span>
+                </button>
+              )}
 
               {installPrompt && !user && (
                 <button
@@ -760,6 +970,56 @@ function AppContent() {
                 </div>
 
                 <nav className="flex-1 py-3 overflow-y-auto custom-scrollbar">
+                  <div className="px-4 pb-3 mb-2 border-b border-white/10 space-y-1.5">
+                    <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-teal-200/60 px-1">
+                      {lang === 'hi' ? 'ऐप बदलें (3 ऐप्स)' : 'Workspaces (3 Apps)'}
+                    </div>
+                    {WORKSPACES.map((ws) => {
+                      const isActive = activeWorkspace === ws.id;
+                      const isPinned = defaultWorkspace === ws.id;
+                      const Icon =
+                        ws.id === 'ta'
+                          ? FileSpreadsheet
+                          : ws.id === 'office'
+                            ? FilePenLine
+                            : ArrowLeftRight;
+                      return (
+                        <div
+                          key={ws.id}
+                          onClick={() => handleSwitchWorkspace(ws.id)}
+                          className={cn(
+                            'flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl cursor-pointer transition-colors border',
+                            isActive
+                              ? 'bg-white/15 border-amber-400/50 text-white'
+                              : 'bg-white/[0.04] border-transparent text-teal-100/80 hover:bg-white/10'
+                          )}
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <span className={cn('w-2 h-2 rounded-full shrink-0', ws.dotClass)} />
+                            <Icon size={14} className="shrink-0" />
+                            <span className="text-xs font-bold truncate">
+                              {lang === 'hi' ? ws.shortNameHi : ws.shortName}
+                            </span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handlePinDefaultWorkspace(ws.id);
+                            }}
+                            title="Pin as default home"
+                            className={cn(
+                              'p-1 rounded-lg cursor-pointer',
+                              isPinned ? 'text-amber-300' : 'text-teal-200/40 hover:text-amber-300'
+                            )}
+                          >
+                            <Star size={12} className={isPinned ? 'fill-amber-300' : ''} />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+
                   {drawerItems.map((item) => {
                     const Icon = item.icon;
                     const active = activeTab === item.id;
@@ -853,6 +1113,20 @@ function AppContent() {
           )}
         </AnimatePresence>
 
+        {/* FIRST-VISIT SUITE DISCOVERY STRIP */}
+        <AnimatePresence>
+          {!discoveryDismissed && (
+            <WorkspaceDiscoveryStrip
+              activeWorkspace={activeWorkspace}
+              defaultWorkspace={defaultWorkspace}
+              onSwitchWorkspace={handleSwitchWorkspace}
+              onPinDefault={handlePinDefaultWorkspace}
+              onDismiss={dismissDiscovery}
+              lang={lang}
+            />
+          )}
+        </AnimatePresence>
+
         {/* MAIN CONTENT */}
         <main className="relative z-10 flex-1 w-full max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 pb-24 lg:pb-14">
           <AnimatePresence mode="wait">
@@ -943,16 +1217,24 @@ function AppContent() {
                     )}
                     {activeTab === 'ta-studio' && (
                       <TACalculatorStudio
-                        onBackToMutual={() => handleNavigate('explore')}
+                        onBackToMutual={() => handleSwitchWorkspace('mutual')}
                         onRequireAuth={openAuth}
+                        activeSubTab={taSubTab}
+                        onSubTabChange={setTaSubTab}
+                        newBillNonce={taNewNonce}
+                        onSwitchWorkspace={handleSwitchWorkspace}
                         lang={lang}
                       />
                     )}
                     {activeTab === 'office-letters' && (
                       <OfficeLetterStudio
-                        onBackToMutual={() => handleNavigate('explore')}
-                        onOpenTAStudio={() => handleNavigate('ta-studio')}
+                        onBackToMutual={() => handleSwitchWorkspace('mutual')}
+                        onOpenTAStudio={() => handleSwitchWorkspace('ta')}
                         onRequireAuth={openAuth}
+                        activeSubTab={officeSubTab}
+                        onSubTabChange={setOfficeSubTab}
+                        newLetterNonce={officeNewNonce}
+                        onSwitchWorkspace={handleSwitchWorkspace}
                         lang={lang}
                       />
                     )}
@@ -1123,6 +1405,8 @@ function AppContent() {
           onOpenChange={setCmdkOpen}
           onRunSearch={handleCommandSearch}
           onNavigate={handleNavigate}
+          onSwitchWorkspace={handleSwitchWorkspace}
+          defaultWorkspace={defaultWorkspace}
           onRequireAuth={openAuth}
           isLoggedIn={Boolean(user)}
         />
@@ -1163,20 +1447,40 @@ function AppContent() {
           )}
         </AnimatePresence>
 
-        {/* MOBILE BOTTOM NAV */}
+        {/* MOBILE BOTTOM NAV (Context-Aware per Workspace) */}
         <nav className="lg:hidden fixed bottom-0 inset-x-0 glass-island border-x-0 border-b-0 rounded-none flex items-center justify-around py-1.5 z-30 shadow-lg">
           {mobileBottomItems.map((item) => {
             const Icon = item.icon;
-            const active = activeTab === item.id;
+            const active = item.id.startsWith('ta:')
+              ? activeTab === 'ta-studio' && taSubTab === item.id.slice(3)
+              : item.id.startsWith('office:')
+                ? activeTab === 'office-letters' && officeSubTab === item.id.slice(7)
+                : activeTab === item.id;
             return (
               <button
                 key={item.id}
-                onClick={() =>
-                  !user && item.id === 'profile' ? openAuth('login') : handleNavigate(item.id)
-                }
+                onClick={() => {
+                  if (item.id.startsWith('ta:')) {
+                    setActiveTab('ta-studio');
+                    setTaSubTab(item.id.slice(3) as TaSubTab);
+                  } else if (item.id.startsWith('office:')) {
+                    setActiveTab('office-letters');
+                    setOfficeSubTab(item.id.slice(7) as OfficeSubTab);
+                  } else if (!user && item.id === 'profile') {
+                    openAuth('login');
+                  } else {
+                    handleNavigate(item.id);
+                  }
+                }}
                 className={cn(
                   'flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl transition-colors cursor-pointer',
-                  active ? 'text-[#0A2E2E] dark:text-teal-300' : 'text-[#7D8581] dark:text-slate-500'
+                  active
+                    ? activeWorkspace === 'ta'
+                      ? 'text-[#C85A26] dark:text-amber-300'
+                      : activeWorkspace === 'office'
+                        ? 'text-[#1E3A5F] dark:text-sky-300'
+                        : 'text-[#0A2E2E] dark:text-teal-300'
+                    : 'text-[#7D8581] dark:text-slate-500'
                 )}
               >
                 <Icon size={19} />

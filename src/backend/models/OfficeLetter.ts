@@ -23,6 +23,11 @@ export interface IOfficeLetter extends Document {
   enclosures?: string;
   copyTo?: string;
   status: 'Draft' | 'Final';
+  priority?: 'Normal' | 'Immediate' | 'Most Immediate' | 'Time-Bound' | 'Confidential';
+  dueDate?: string;
+  dispatchStatus?: 'Pending' | 'Dispatched' | 'Replied' | 'Closed';
+  dispatchMode?: 'eOffice' | 'Email' | 'Post' | 'Speed Post' | 'By Hand';
+  fileNo?: string;
   isFavorite: boolean;
   isDeletedForUser: boolean;
   createdAt: Date;
@@ -53,6 +58,23 @@ const officeLetterSchema = new Schema<IOfficeLetter>(
     enclosures: { type: String, default: '', maxlength: 2000 },
     copyTo: { type: String, default: '', maxlength: 2000 },
     status: { type: String, enum: ['Draft', 'Final'], default: 'Draft' },
+    priority: {
+      type: String,
+      enum: ['Normal', 'Immediate', 'Most Immediate', 'Time-Bound', 'Confidential'],
+      default: 'Normal',
+    },
+    dueDate: { type: String, default: '', trim: true, maxlength: 30 },
+    dispatchStatus: {
+      type: String,
+      enum: ['Pending', 'Dispatched', 'Replied', 'Closed'],
+      default: 'Pending',
+    },
+    dispatchMode: {
+      type: String,
+      enum: ['eOffice', 'Email', 'Post', 'Speed Post', 'By Hand'],
+      default: 'eOffice',
+    },
+    fileNo: { type: String, default: '', trim: true, maxlength: 120 },
     isFavorite: { type: Boolean, default: false },
     isDeletedForUser: { type: Boolean, default: false },
   },

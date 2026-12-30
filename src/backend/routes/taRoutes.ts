@@ -76,6 +76,7 @@ router.get('/profile', authenticateJWT, requireDb, async (req: AuthRequest, res:
       headquarter: tp.headquarter || (tr?.station && tr.station !== 'Unspecified' ? tr.station : tr?.division || ''),
       billUnit: tp.billUnit || '',
       billFormatPreference: normalizeBillFormat(tp.billFormatPreference),
+      savedRoutes: Array.isArray(tp.savedRoutes) ? tp.savedRoutes : [],
       monthYear: defaultMonth,
     });
   } catch (err: any) {
@@ -83,23 +84,46 @@ router.get('/profile', authenticateJWT, requireDb, async (req: AuthRequest, res:
   }
 });
 
-// PUT /api/ta/profile — Save TA defaults (PF No, Basic Pay, Pay Level, HQ, Bill Unit, Format)
+// PUT /api/ta/profile — Save TA defaults (PF No, Basic Pay, Pay Level, HQ, Bill Unit, Format, Saved Routes)
 router.put('/profile', authenticateJWT, requireDb, async (req: AuthRequest, res: Response, next: any) => {
   try {
     const b = req.body || {};
-    const taProfile = {
-      basicPay: String(b.basicPay || '').trim().slice(0, 20),
-      payLevel: String(b.payLevel || '').trim().slice(0, 20),
-      pfNo: String(b.pfNo || '').trim().slice(0, 40),
-      ticketNo: String(b.ticketNo || '').trim().slice(0, 40),
-      passNo: String(b.passNo || '').trim().slice(0, 40),
-      headquarter: String(b.headquarter || '').trim().slice(0, 80),
-      billUnit: String(b.billUnit || '').trim().slice(0, 20),
-      billFormatPreference: normalizeBillFormat(b.billFormatPreference),
+    const taProfileUpdate: Record<string, any> = {
+      'taProfile.basicPay': String(b.basicPay || '').trim().slice(0, 20),
+      'taProfile.payLevel': String(b.payLevel || '').trim().slice(0, 20),
+      'taProfile.pfNo': String(b.pfNo || '').trim().slice(0, 40),
+      'taProfile.ticketNo': String(b.ticketNo || '').trim().slice(0, 40),
+      'taProfile.passNo': String(b.passNo || '').trim().slice(0, 40),
+      'taProfile.headquarter': String(b.headquarter || '').trim().slice(0, 80),
+      'taProfile.billUnit': String(b.billUnit || '').trim().slice(0, 20),
+      'taProfile.billFormatPreference': normalizeBillFormat(b.billFormatPreference),
     };
 
-    await User.findByIdAndUpdate(req.user!.userId, { $set: { taProfile } });
-    return res.json({ message: 'TA profile defaults saved.', taProfile });
+    if (Array.isArray(b.savedRoutes)) {
+      taProfileUpdate['taProfile.savedRoutes'] = b.savedRoutes
+        .slice(0, 20)
+        .filter((r: any) => r && String(r.from || '').trim() && String(r.to || '').trim())
+        .map((r: any, idx: number) => ({
+          id: String(r.id || `rt-${Date.now()}-${idx}`).trim().slice(0, 60),
+          label: String(r.label || `${r.from} ↔ ${r.to}`).trim().slice(0, 80),
+          trainNo: String(r.trainNo || '').trim().slice(0, 20),
+          from: String(r.from || '').trim().slice(0, 60),
+          to: String(r.to || '').trim().slice(0, 60),
+          depTime: String(r.depTime || '').trim().slice(0, 10),
+          arrTime: String(r.arrTime || '').trim().slice(0, 10),
+          returnTrainNo: String(r.returnTrainNo || '').trim().slice(0, 20),
+          returnDepTime: String(r.returnDepTime || '').trim().slice(0, 10),
+          returnArrTime: String(r.returnArrTime || '').trim().slice(0, 10),
+          purpose: String(r.purpose || '').trim().slice(0, 160),
+        }));
+    }
+
+    const updated = await User.findByIdAndUpdate(
+      req.user!.userId,
+      { $set: taProfileUpdate },
+      { new: true, select: 'taProfile' }
+    ).lean();
+    return res.json({ message: 'TA profile defaults saved.', taProfile: (updated as any)?.taProfile || {} });
   } catch (err: any) {
     next(err);
   }
@@ -212,6 +236,7 @@ router.post('/render', optionalAuth, async (req: AuthRequest, res: Response) => 
       previousPayments,
       eligibleJourneyExpenses,
       confirmWarnings,
+      receiptAttachments,
     } = req.body || {};
     const taRows = (Array.isArray(travelData?.ta_bill) ? travelData.ta_bill : []) as TABillRow[];
     const contingencyRows = (Array.isArray(travelData?.contingency_bill) ? travelData.contingency_bill : []) as ContingencyRow[];
@@ -295,7 +320,24 @@ router.post('/render', optionalAuth, async (req: AuthRequest, res: Response) => 
     };
 
     if (format === 'zip') {
-      const zipBuf = await buildZipBundleBuffer(buildArgs, baseName);
+      const parsedReceipts: Array<{ filename: string; buffer: Buffer }> = [];
+      if (Array.isArray(receiptAttachments)) {
+        for (const item of receiptAttachments.slice(0, 5)) {
+          if (!item || typeof item.dataBase64 !== 'string') continue;
+          const cleanB64 = item.dataBase64.includes(',')
+            ? item.dataBase64.split(',').pop() || ''
+            : item.dataBase64;
+          if (!cleanB64) continue;
+          const buf = Buffer.from(cleanB64, 'base64');
+          if (buf.length > 0 && buf.length <= 2 * 1024 * 1024) {
+            parsedReceipts.push({
+              filename: String(item.name || `receipt_${parsedReceipts.length + 1}.jpg`).slice(0, 80),
+              buffer: buf,
+            });
+          }
+        }
+      }
+      const zipBuf = await buildZipBundleBuffer(buildArgs, baseName, parsedReceipts);
       await recordHistory();
       res.setHeader('Content-Type', 'application/zip');
       res.setHeader('Content-Disposition', `attachment; filename="${baseName}.zip"`);
@@ -336,6 +378,10 @@ router.get('/history', authenticateJWT, requireDb, async (req: AuthRequest, res:
         pfNo: b.pfNo,
         monthYear: b.monthYear,
         billFormat: b.billFormat || 'GA31',
+        billStatus: b.billStatus || 'Draft',
+        voucherNo: b.voucherNo || '',
+        submittedDate: b.submittedDate || '',
+        remarks: b.remarks || '',
         generatedDate: b.generatedDate,
         taAmount: b.taAmount,
         contingencyAmount: b.contingencyAmount,
@@ -347,8 +393,50 @@ router.get('/history', authenticateJWT, requireDb, async (req: AuthRequest, res:
         journeyCount: b.journeyCount,
         contingencyCount: b.contingencyCount,
         hasSnapshot: Boolean(b.snapshot?.travelData),
+        taDatesSummary: Array.isArray(b.snapshot?.travelData?.ta_bill)
+          ? b.snapshot.travelData.ta_bill.map((r: any) => ({
+              date: String(r?.date || ''),
+              taPercentage: String(r?.taPercentage || ''),
+              amount: Number(r?.amount || 0),
+              from: String(r?.from || ''),
+              to: String(r?.to || ''),
+              trainNo: String(r?.trainNo || ''),
+              absenceHours: Number(r?.absenceHours || 0),
+            }))
+          : [],
       })),
     });
+  } catch (err: any) {
+    next(err);
+  }
+});
+
+// PATCH /api/ta/history/:id/status — Track bill lifecycle status, voucher/CO7 no., submitted date & remarks
+router.patch('/history/:id/status', authenticateJWT, requireDb, async (req: AuthRequest, res: Response, next: any) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid bill ID.' });
+    }
+    const allowedStatuses = new Set(['Draft', 'Submitted', 'Accounts Passed', 'Credited']);
+    const b = req.body || {};
+    const update: Record<string, any> = {};
+    if (b.billStatus !== undefined) {
+      if (!allowedStatuses.has(String(b.billStatus))) {
+        return res.status(400).json({ message: 'Invalid billStatus.' });
+      }
+      update.billStatus = String(b.billStatus);
+    }
+    if (b.voucherNo !== undefined) update.voucherNo = String(b.voucherNo).trim().slice(0, 60);
+    if (b.submittedDate !== undefined) update.submittedDate = String(b.submittedDate).trim().slice(0, 30);
+    if (b.remarks !== undefined) update.remarks = String(b.remarks).trim().slice(0, 300);
+
+    const updated = await TABillHistory.findOneAndUpdate(
+      { _id: req.params.id, userId: req.user!.userId },
+      { $set: update },
+      { new: true, select: 'billStatus voucherNo submittedDate remarks' }
+    ).lean();
+    if (!updated) return res.status(404).json({ message: 'Saved TA bill not found.' });
+    return res.json({ success: true, ...updated });
   } catch (err: any) {
     next(err);
   }

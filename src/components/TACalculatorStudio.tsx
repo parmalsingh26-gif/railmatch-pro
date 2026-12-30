@@ -22,14 +22,36 @@ import {
   FolderArchive,
   X,
   Info,
+  CalendarDays,
+  Mic,
+  MicOff,
+  Bookmark,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useUser } from '../context/UserContext';
 import { apiFetch, getAuthToken } from '../lib/api';
 import { cn } from '../lib/cn';
+import type { TaSubTab, WorkspaceId } from '../config/workspaces';
+import { TAMonthlyCalendar } from './ta/TAMonthlyCalendar';
 
-type StudioTab = 'generator' | 'history' | 'train-status' | 'rules';
+type StudioTab = TaSubTab;
 type BillFormat = 'GA31' | 'WR';
+
+interface SavedRoutePreset {
+  id: string;
+  label: string;
+  from: string;
+  to: string;
+  trainNo?: string;
+  depTime?: string;
+  arrTime?: string;
+  returnTrainNo?: string;
+  returnDepTime?: string;
+  returnArrTime?: string;
+  purpose?: string;
+}
+
+const ROUTE_PRESETS_KEY = 'irmutual-ta-route-presets-v1';
 
 interface TAFormProfile {
   employeeName: string;
@@ -80,6 +102,10 @@ interface HistoryItem {
   pfNo: string;
   monthYear: string;
   billFormat: BillFormat;
+  billStatus?: 'Draft' | 'Submitted' | 'Accounts Passed' | 'Credited';
+  voucherNo?: string;
+  submittedDate?: string;
+  remarks?: string;
   generatedDate: string;
   taAmount: number;
   contingencyAmount: number;
@@ -87,6 +113,15 @@ interface HistoryItem {
   journeyCount: number;
   contingencyCount: number;
   hasSnapshot: boolean;
+  taDatesSummary?: Array<{
+    date: string;
+    taPercentage: string;
+    amount: number;
+    from: string;
+    to: string;
+    trainNo: string;
+    absenceHours: number;
+  }>;
 }
 
 const DRAFT_KEY = 'irmutual-ta-draft-v1';
@@ -164,14 +199,26 @@ Contingency (Local Conveyance):
 export default function TACalculatorStudio({
   onBackToMutual,
   onRequireAuth,
+  activeSubTab,
+  onSubTabChange,
+  newBillNonce = 0,
   lang = 'en',
 }: {
   onBackToMutual: () => void;
   onRequireAuth: (mode: 'login' | 'register', reason?: string) => void;
+  activeSubTab?: TaSubTab;
+  onSubTabChange?: (tab: TaSubTab) => void;
+  newBillNonce?: number;
+  onSwitchWorkspace?: (ws: WorkspaceId) => void;
   lang?: 'en' | 'hi';
 }) {
   const { user } = useUser();
-  const [studioTab, setStudioTab] = useState<StudioTab>('generator');
+  const [internalTab, setInternalTab] = useState<StudioTab>('generator');
+  const studioTab: StudioTab = activeSubTab ?? internalTab;
+  const setStudioTab = (next: StudioTab) => {
+    setInternalTab(next);
+    if (onSubTabChange) onSubTabChange(next);
+  };
   const [step, setStep] = useState(1);
   const [profile, setProfile] = useState<TAFormProfile>({
     employeeName: '',
@@ -206,6 +253,53 @@ export default function TACalculatorStudio({
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [histQuery, setHistQuery] = useState('');
+  const [voucherDrafts, setVoucherDrafts] = useState<Record<string, string>>({});
+
+  // Saved Route Presets
+  const [savedRoutes, setSavedRoutes] = useState<SavedRoutePreset[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(ROUTE_PRESETS_KEY) || '[]');
+    } catch {
+      return [];
+    }
+  });
+  const [showPresetForm, setShowPresetForm] = useState(false);
+  const [presetDate, setPresetDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [newPreset, setNewPreset] = useState<Omit<SavedRoutePreset, 'id'>>({
+    label: '',
+    from: '',
+    to: '',
+    trainNo: '',
+    depTime: '06:00',
+    arrTime: '10:30',
+    returnTrainNo: '',
+    returnDepTime: '16:00',
+    returnArrTime: '20:30',
+    purpose: 'Official Duty',
+  });
+
+  // Voice Dictation (Web Speech API)
+  const [listening, setListening] = useState(false);
+  const [voiceLang, setVoiceLang] = useState<'en-IN' | 'hi-IN'>('en-IN');
+  const recognitionRef = useRef<any>(null);
+
+  // React to top-bar "+ New TA Bill" button
+  useEffect(() => {
+    if (!newBillNonce) return;
+    setTaRows([]);
+    setContRows([]);
+    setDocs([]);
+    setTaAdvance(0);
+    setPreviousPayments(0);
+    setServerSummary(null);
+    setWarningsConfirmed(false);
+    setHasPreview(false);
+    setProfile((p) => ({ ...p, manualDetails: '' }));
+    localStorage.removeItem(DRAFT_KEY);
+    setStep(1);
+    setStudioTab('generator');
+    toast.success('Ready for a new TA & Contingency bill.');
+  }, [newBillNonce]);
 
   // Train status state
   const [trainNo, setTrainNo] = useState('');
@@ -253,6 +347,12 @@ export default function TACalculatorStudio({
           billFormatPreference: data.billFormatPreference === 'WR' ? 'WR' : 'GA31',
           monthYear: prev.monthYear || data.monthYear || currentMonthYear(),
         }));
+        if (Array.isArray(data.savedRoutes) && data.savedRoutes.length > 0) {
+          setSavedRoutes(data.savedRoutes);
+          try {
+            localStorage.setItem(ROUTE_PRESETS_KEY, JSON.stringify(data.savedRoutes));
+          } catch {}
+        }
       }
     });
   }, [user]);
@@ -269,7 +369,7 @@ export default function TACalculatorStudio({
   };
 
   useEffect(() => {
-    if (studioTab === 'history' && user) loadHistory();
+    if ((studioTab === 'history' || studioTab === 'calendar') && user) loadHistory();
   }, [studioTab, user]);
 
   const baseRate = useMemo(() => getRateForLevel(profile.payLevel), [profile.payLevel]);
@@ -322,13 +422,120 @@ export default function TACalculatorStudio({
     try {
       const { ok, data } = await apiFetch('/api/ta/profile', {
         method: 'PUT',
-        body: JSON.stringify(profile),
+        body: JSON.stringify({ ...profile, savedRoutes }),
       });
       if (ok) toast.success('TA profile defaults saved for future bills!');
       else toast.error(data?.message || 'Could not save defaults.');
     } finally {
       setSavingProfile(false);
     }
+  };
+
+  const persistRoutes = async (next: SavedRoutePreset[]) => {
+    setSavedRoutes(next);
+    try {
+      localStorage.setItem(ROUTE_PRESETS_KEY, JSON.stringify(next));
+    } catch {}
+    if (user) {
+      await apiFetch('/api/ta/profile', {
+        method: 'PUT',
+        body: JSON.stringify({ ...profile, savedRoutes: next }),
+      }).catch(() => {});
+    }
+  };
+
+  const handleAddPreset = async () => {
+    if (!newPreset.from.trim() || !newPreset.to.trim()) {
+      toast.error('Please enter both From and To stations.');
+      return;
+    }
+    const item: SavedRoutePreset = {
+      id: `rt-${Date.now()}`,
+      label: newPreset.label.trim() || `${newPreset.from.trim()} ↔ ${newPreset.to.trim()}`,
+      from: newPreset.from.trim(),
+      to: newPreset.to.trim(),
+      trainNo: newPreset.trainNo?.trim() || '',
+      depTime: newPreset.depTime || '06:00',
+      arrTime: newPreset.arrTime || '10:30',
+      returnTrainNo: newPreset.returnTrainNo?.trim() || '',
+      returnDepTime: newPreset.returnDepTime || '16:00',
+      returnArrTime: newPreset.returnArrTime || '20:30',
+      purpose: newPreset.purpose?.trim() || 'Official Duty',
+    };
+    const next = [item, ...savedRoutes].slice(0, 20);
+    await persistRoutes(next);
+    setNewPreset({
+      label: '',
+      from: '',
+      to: '',
+      trainNo: '',
+      depTime: '06:00',
+      arrTime: '10:30',
+      returnTrainNo: '',
+      returnDepTime: '16:00',
+      returnArrTime: '20:30',
+      purpose: 'Official Duty',
+    });
+    setShowPresetForm(false);
+    toast.success(`Saved route preset: ${item.label}`);
+  };
+
+  const handleInsertPreset = (preset: SavedRoutePreset) => {
+    const dt = presetDate ? presetDate.split('-').reverse().join('/') : new Date().toLocaleDateString('en-GB');
+    const lines = [
+      `On ${dt}: Left ${preset.from} at ${preset.depTime || '06:00'}${preset.trainNo ? ` by Train ${preset.trainNo}` : ''} to ${preset.to}, arrived ${preset.arrTime || '10:30'}. Purpose: ${preset.purpose || 'Official Duty'}.`,
+      `Return on ${dt}: Departed ${preset.to} at ${preset.returnDepTime || '16:00'}${preset.returnTrainNo ? ` by Train ${preset.returnTrainNo}` : ''} to ${preset.from}, arrived ${preset.returnArrTime || '20:30'}.`,
+    ].join('\n');
+    setField('manualDetails', profile.manualDetails.trim() ? `${profile.manualDetails.trim()}\n\n${lines}` : lines);
+    toast.success(`Inserted ${preset.label} for ${dt}!`);
+  };
+
+  const toggleVoiceDictation = () => {
+    if (listening && recognitionRef.current) {
+      recognitionRef.current.stop();
+      setListening(false);
+      return;
+    }
+    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SR) {
+      toast.error('Voice dictation is not supported in this browser. Please use Chrome/Edge.');
+      return;
+    }
+    const recog = new SR();
+    recog.lang = voiceLang;
+    recog.continuous = true;
+    recog.interimResults = false;
+    recog.onresult = (event: any) => {
+      let chunk = '';
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        if (event.results[i].isFinal) chunk += `${event.results[i][0].transcript} `;
+      }
+      if (chunk.trim()) {
+        setProfile((p) => ({
+          ...p,
+          manualDetails: p.manualDetails.trim() ? `${p.manualDetails.trim()} ${chunk.trim()}` : chunk.trim(),
+        }));
+      }
+    };
+    recog.onerror = () => setListening(false);
+    recog.onend = () => setListening(false);
+    recognitionRef.current = recog;
+    recog.start();
+    setListening(true);
+    toast.success(`Listening (${voiceLang === 'hi-IN' ? 'Hindi' : 'English'})… speak your journey details.`);
+  };
+
+  const handleUpdateBillStatus = async (
+    billId: string,
+    patch: { billStatus?: HistoryItem['billStatus']; voucherNo?: string }
+  ) => {
+    setHistory((prev) => prev.map((b) => (b._id === billId ? { ...b, ...patch } : b)));
+    const { ok, data } = await apiFetch(`/api/ta/history/${billId}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+    if (ok) toast.success('Bill lifecycle status updated.');
+    else toast.error(data?.message || 'Could not update status.');
   };
 
   const handleExtractAI = async () => {
@@ -399,6 +606,24 @@ export default function TACalculatorStudio({
       const token = getAuthToken();
       if (token) headers.Authorization = `Bearer ${token}`;
 
+      // When exporting ZIP, attach up to 5 uploaded receipt files (<=1.5 MB each) inside Receipts/
+      let receiptAttachments: Array<{ name: string; dataBase64: string }> | undefined;
+      if (format === 'zip' && docs.length > 0) {
+        const toB64 = (file: File) =>
+          new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result || ''));
+            reader.onerror = () => reject(new Error('read failed'));
+            reader.readAsDataURL(file);
+          });
+        const picked = docs.filter((f) => f.size <= 1.5 * 1024 * 1024).slice(0, 5);
+        if (picked.length > 0) {
+          receiptAttachments = await Promise.all(
+            picked.map(async (f) => ({ name: f.name, dataBase64: await toB64(f) }))
+          );
+        }
+      }
+
       const res = await fetch('/api/ta/render', {
         method: 'POST',
         headers,
@@ -410,6 +635,7 @@ export default function TACalculatorStudio({
           confirmWarnings: validationWarnings.length === 0 ? true : warningsConfirmed,
           format,
           billFormat: profile.billFormatPreference,
+          receiptAttachments,
         }),
       });
       if (!res.ok) {
@@ -560,10 +786,11 @@ export default function TACalculatorStudio({
           </div>
         </div>
 
-        {/* Workspace Internal Tab Switcher */}
-        <div className="mt-5 flex flex-wrap gap-2">
+        {/* Workspace Internal Tab Switcher (hidden on xl where top bar controls tabs) */}
+        <div className={cn('mt-5 flex flex-wrap gap-2', onSubTabChange && 'xl:hidden')}>
           {([
             ['generator', 'Generate TA & Contingency', FileSpreadsheet],
+            ['calendar', 'Monthly Calendar', CalendarDays],
             ['history', `Saved History${history.length ? ` (${history.length})` : ''}`, Clock],
             ['train-status', 'Train Timetable Check', Train],
             ['rules', '7th CPC TA Rates & Rules', BookOpen],
@@ -738,13 +965,43 @@ export default function TACalculatorStudio({
                       Write train journeys, night stays, AND local auto/bus/taxi expenses together — they are automatically split into TA &amp; Contingency tables.
                     </p>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <div className="inline-flex items-center rounded-xl border border-[#0A2E2E]/15 bg-white dark:bg-black/25 overflow-hidden">
+                      <button
+                        type="button"
+                        onClick={toggleVoiceDictation}
+                        className={cn(
+                          'inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold cursor-pointer transition-colors',
+                          listening
+                            ? 'bg-rose-600 text-white animate-pulse'
+                            : 'text-[#0A2E2E] dark:text-teal-200 hover:bg-[#E4F2ED]'
+                        )}
+                      >
+                        {listening ? <MicOff size={13} /> : <Mic size={13} />}
+                        <span>{listening ? 'Stop' : 'Speak'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setVoiceLang((l) => (l === 'en-IN' ? 'hi-IN' : 'en-IN'))}
+                        className="px-2 py-1.5 text-[10px] font-mono font-bold border-l border-[#0A2E2E]/12 text-[#5C625F] cursor-pointer"
+                        title="Toggle voice language"
+                      >
+                        {voiceLang === 'hi-IN' ? 'HI' : 'EN'}
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowPresetForm((v) => !v)}
+                      className="px-3 py-1.5 rounded-xl bg-[#FAEBE2] text-[#9A3F16] text-xs font-bold cursor-pointer inline-flex items-center gap-1"
+                    >
+                      <Bookmark size={12} /> Route Presets
+                    </button>
                     <button
                       type="button"
                       onClick={() => setField('manualDetails', SAMPLE_JOURNEY)}
                       className="px-3 py-1.5 rounded-xl bg-[#E4F2ED] text-[#0A2E2E] text-xs font-bold cursor-pointer hover:bg-[#d3eae2]"
                     >
-                      Load Sample Journey
+                      Load Sample
                     </button>
                     {profile.manualDetails && (
                       <button
@@ -760,6 +1017,72 @@ export default function TACalculatorStudio({
                     )}
                   </div>
                 </div>
+
+                {/* Saved Route Presets Panel */}
+                {(savedRoutes.length > 0 || showPresetForm) && (
+                  <div className="p-3.5 rounded-2xl bg-[#F7F3EC] dark:bg-white/[0.04] border border-[#0A2E2E]/10 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#9A3F16] dark:text-amber-300 flex items-center gap-1.5">
+                        <Bookmark size={12} /> 1-Click Saved Route Presets
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="date"
+                          value={presetDate}
+                          onChange={(e) => setPresetDate(e.target.value)}
+                          className="px-2 py-1 rounded-lg border border-[#0A2E2E]/15 bg-white dark:bg-black/25 text-[11px] font-mono outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPresetForm((v) => !v)}
+                          className="text-[11px] font-bold text-[#0A2E2E] dark:text-teal-200 underline cursor-pointer"
+                        >
+                          {showPresetForm ? 'Hide Form' : '+ Add Preset'}
+                        </button>
+                      </div>
+                    </div>
+
+                    {savedRoutes.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {savedRoutes.map((rt) => (
+                          <div key={rt.id} className="inline-flex items-center rounded-full bg-white dark:bg-white/10 border border-[#C85A26]/25 overflow-hidden text-[11px] font-bold">
+                            <button
+                              type="button"
+                              onClick={() => handleInsertPreset(rt)}
+                              className="px-2.5 py-1 text-[#0A2E2E] dark:text-white hover:bg-[#FAEBE2] cursor-pointer"
+                              title={`Insert ${rt.from} ↔ ${rt.to} for ${presetDate}`}
+                            >
+                              + {rt.label}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => persistRoutes(savedRoutes.filter((x) => x.id !== rt.id))}
+                              className="pr-2 pl-1 py-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+                              aria-label="Remove preset"
+                            >
+                              <X size={11} />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {showPresetForm && (
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-[#0A2E2E]/10">
+                        <input value={newPreset.label} onChange={(e) => setNewPreset((p) => ({ ...p, label: e.target.value }))} placeholder="Label (e.g. BVP-ADI)" className="px-2.5 py-1.5 rounded-lg border border-[#0A2E2E]/12 bg-white dark:bg-black/25 text-xs outline-none" />
+                        <input value={newPreset.from} onChange={(e) => setNewPreset((p) => ({ ...p, from: e.target.value }))} placeholder="From Station *" className="px-2.5 py-1.5 rounded-lg border border-[#0A2E2E]/12 bg-white dark:bg-black/25 text-xs outline-none" />
+                        <input value={newPreset.to} onChange={(e) => setNewPreset((p) => ({ ...p, to: e.target.value }))} placeholder="To Station *" className="px-2.5 py-1.5 rounded-lg border border-[#0A2E2E]/12 bg-white dark:bg-black/25 text-xs outline-none" />
+                        <input value={newPreset.trainNo} onChange={(e) => setNewPreset((p) => ({ ...p, trainNo: e.target.value }))} placeholder="Out Train No." className="px-2.5 py-1.5 rounded-lg border border-[#0A2E2E]/12 bg-white dark:bg-black/25 text-xs outline-none" />
+                        <input type="time" value={newPreset.depTime} onChange={(e) => setNewPreset((p) => ({ ...p, depTime: e.target.value }))} className="px-2.5 py-1.5 rounded-lg border border-[#0A2E2E]/12 bg-white dark:bg-black/25 text-xs outline-none" />
+                        <input type="time" value={newPreset.arrTime} onChange={(e) => setNewPreset((p) => ({ ...p, arrTime: e.target.value }))} className="px-2.5 py-1.5 rounded-lg border border-[#0A2E2E]/12 bg-white dark:bg-black/25 text-xs outline-none" />
+                        <input value={newPreset.purpose} onChange={(e) => setNewPreset((p) => ({ ...p, purpose: e.target.value }))} placeholder="Purpose" className="px-2.5 py-1.5 rounded-lg border border-[#0A2E2E]/12 bg-white dark:bg-black/25 text-xs outline-none" />
+                        <button type="button" onClick={handleAddPreset} className="px-3 py-1.5 rounded-lg bg-[#C85A26] text-white text-xs font-bold cursor-pointer">
+                          Save Preset
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
                 <textarea
                   rows={11}
                   value={profile.manualDetails}
@@ -1236,6 +1559,32 @@ export default function TACalculatorStudio({
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        <select
+                          value={b.billStatus || 'Draft'}
+                          onChange={(e) =>
+                            handleUpdateBillStatus(b._id, {
+                              billStatus: e.target.value as HistoryItem['billStatus'],
+                            })
+                          }
+                          className="px-2 py-1.5 rounded-lg border border-[#0A2E2E]/15 bg-[#F7F3EC] dark:bg-black/30 text-[10.5px] font-bold outline-none"
+                        >
+                          <option value="Draft">Draft</option>
+                          <option value="Submitted">Submitted</option>
+                          <option value="Accounts Passed">Accounts Passed</option>
+                          <option value="Credited">Credited</option>
+                        </select>
+                        <input
+                          value={voucherDrafts[b._id] ?? b.voucherNo ?? ''}
+                          onChange={(e) => setVoucherDrafts((prev) => ({ ...prev, [b._id]: e.target.value }))}
+                          onBlur={() => {
+                            const val = (voucherDrafts[b._id] ?? '').trim();
+                            if (val !== (b.voucherNo || '')) {
+                              handleUpdateBillStatus(b._id, { voucherNo: val });
+                            }
+                          }}
+                          placeholder="CO7 / Voucher #"
+                          className="w-28 px-2 py-1.5 rounded-lg border border-[#0A2E2E]/12 bg-white dark:bg-black/25 text-[10.5px] font-mono outline-none"
+                        />
                         {b.hasSnapshot && (
                           <>
                             <button type="button" onClick={() => handleHistoryDownload(b, 'xlsx')} className="px-2.5 py-1.5 rounded-lg bg-emerald-700 text-white text-[11px] font-bold cursor-pointer">Excel</button>
@@ -1252,6 +1601,20 @@ export default function TACalculatorStudio({
             </>
           )}
         </div>
+      )}
+
+      {/* ================= TAB: MONTHLY CALENDAR ================= */}
+      {studioTab === 'calendar' && (
+        <TAMonthlyCalendar
+          monthYear={profile.monthYear}
+          draftRows={taRows}
+          history={history}
+          baseRate={baseRate}
+          onJumpToBuilder={() => {
+            setStudioTab('generator');
+            setStep(2);
+          }}
+        />
       )}
 
       {/* ================= TAB 3: TRAIN STATUS ================= */}

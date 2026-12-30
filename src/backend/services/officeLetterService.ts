@@ -37,6 +37,7 @@ export const DOC_TYPES = [
   'Letter',
   'Memo',
   'Note',
+  'Note-Sheet (DFA)',
   'Proposal',
   'Office Order',
   'Circular',
@@ -164,12 +165,152 @@ export const DEFAULT_OFFICE_TEMPLATES: DefaultOfficeTemplate[] = [
   },
   {
     _id: 'sys-show-cause-reply',
-    title: 'Show-Cause / Explanation Reply',
-    category: 'Grievance',
+    title: 'Show-Cause / SF-11 Explanation Reply',
+    category: 'Discipline',
     docType: 'Letter',
-    subject: 'Submission of factual explanation in compliance with official memorandum',
+    subject: 'Submission of factual explanation in compliance with official memorandum / SF-11',
     roughPoints:
       'Acknowledge receipt of memo. Explain factual circumstances respectfully without confrontation, highlight prior clean service record, steps taken to prevent recurrence, and request kind consideration to drop further action.',
+    isDefault: true,
+  },
+  {
+    _id: 'sys-ccl-leave',
+    title: 'Child Care Leave (CCL) Application',
+    category: 'Leave',
+    docType: 'Letter',
+    subject: 'Application for grant of Child Care Leave (CCL) under RS (Leave) Rules',
+    roughPoints:
+      'Requesting Child Care Leave for child board examinations / medical care. Mention child name, date of birth, age below 18 years, balance CCL days available in HRMS, and headquarter leaving permission if needed.',
+    isDefault: true,
+  },
+  {
+    _id: 'sys-paternity-lhap',
+    title: 'Paternity Leave / LHAP Application',
+    category: 'Leave',
+    docType: 'Letter',
+    subject: 'Application for grant of 15 days Paternity Leave / Commuted Leave (LHAP)',
+    roughPoints:
+      'Applying for 15 days Paternity Leave / LHAP as per Railway Services (Leave) Rules. Attach hospital discharge / medical certificate copy. Duty handover intimated to supervisor.',
+    isDefault: true,
+  },
+  {
+    _id: 'sys-noc-reminder',
+    title: 'Mutual Transfer NOC Reminder',
+    category: 'Transfer',
+    docType: 'Letter',
+    subject: 'Reminder regarding issuance of NOC for Mutual Transfer request on HRMS',
+    roughPoints:
+      'Refer to earlier HRMS application ID and forwarding letter. Both counterpart employees have completed verification. Respectfully request early issuance of NOC / acceptance from receiving division.',
+    isDefault: true,
+  },
+  {
+    _id: 'sys-macp-pay',
+    title: 'Pay Fixation / MACP Representation',
+    category: 'Establishment',
+    docType: 'Letter',
+    subject: 'Representation for grant of MACP upgradation / anomaly in Pay Fixation',
+    roughPoints:
+      'Completed requisite 10/20/30 years qualifying regular service with satisfactory APAR grading and no pending D&AR/Vigilance case. Request verification of service book and issuance of MACP / revised pay fixation memo.',
+    isDefault: true,
+  },
+  {
+    _id: 'sys-seniority-appeal',
+    title: 'Seniority List / Promotion Appeal',
+    category: 'Establishment',
+    docType: 'Letter',
+    subject: 'Representation regarding correction in Provisional Seniority List',
+    roughPoints:
+      'Cite provisional seniority list number and date. Point out factual discrepancy in date of appointment / grade entry / panel serial number with supporting documentary proofs attached, requesting necessary correction.',
+    isDefault: true,
+  },
+  {
+    _id: 'sys-retirement-note',
+    title: 'Retirement Settlement / Service Note',
+    category: 'Establishment',
+    docType: 'Note',
+    subject: 'Processing of Retirement Settlement Dues and Service Book Verification',
+    roughPoints:
+      'Employee due to retire on superannuation shortly. Verify qualifying service, leave encashment balance, quarter vacation status, store clearance, and no-demand certificates from concerned sections for timely PPO issuance.',
+    isDefault: true,
+  },
+  {
+    _id: 'sys-quarter-allotment',
+    title: 'Railway Quarter Allotment Application',
+    category: 'Works/Stores',
+    docType: 'Letter',
+    subject: 'Application for allotment of eligible Type-II / Type-III Railway Quarter',
+    roughPoints:
+      'Currently residing in rented accommodation far from duty point causing difficulty during emergency calls. Eligible for Type-II/III quarter as per Pay Level. Requesting inclusion in priority waiting list / allotment.',
+    isDefault: true,
+  },
+  {
+    _id: 'sys-material-condemn',
+    title: 'Unserviceable Material Condemnation Note',
+    category: 'Works/Stores',
+    docType: 'Note-Sheet (DFA)',
+    subject: 'Proposal for survey and condemnation of unserviceable tools & depot stores',
+    roughPoints:
+      'List of worn-out / beyond-economical-repair (BER) equipment occupying depot space. Mention year of purchase, codal life expired, and book value. Request constitution of Survey Committee and approval of condemnation note.',
+    isDefault: true,
+  },
+  {
+    _id: 'sys-sf5-helper',
+    title: 'SF-5 Defence Helper Request',
+    category: 'Discipline',
+    docType: 'Letter',
+    subject: 'Request for permission to nominate Defence Helper (ARE) in SF-5 Inquiry',
+    roughPoints:
+      'Reference charge memorandum (SF-5) number and date. Under Rule 9(13) of RS (D&A) Rules 1968, request permission to nominate named serving/retired railway servant as Defence Helper. Consent letter enclosed.',
+    isDefault: true,
+  },
+  {
+    _id: 'sys-fact-finding',
+    title: 'Fact-Finding Inquiry Office Note',
+    category: 'Discipline',
+    docType: 'Note',
+    subject: 'Fact-finding report regarding operational irregularity / equipment failure',
+    roughPoints:
+      'Chronology of incident, statements recorded from on-duty staff, root cause identified, immediate corrective measures taken for safety compliance, and recommendations for supervisory review.',
+    isDefault: true,
+  },
+  {
+    _id: 'sys-office-order',
+    title: 'Standard Establishment Office Order',
+    category: 'Office Admin',
+    docType: 'Office Order',
+    subject: 'Posting / Transfer / Work Distribution of Staff',
+    roughPoints:
+      'In pursuance of competent authority approval, following staff arrangements are ordered with immediate effect. Concerned supervisors to ensure smooth handing/taking over and update HRMS charge assumption.',
+    isDefault: true,
+  },
+  {
+    _id: 'sys-office-circular',
+    title: 'Departmental Safety / Admin Circular',
+    category: 'Office Admin',
+    docType: 'Circular',
+    subject: 'Guidelines for strict compliance during monsoon / festive / special drive',
+    roughPoints:
+      'All field supervisors and staff are advised to adhere strictly to extant safety precautions, inspect equipment before duty, maintain shift log registers accurately, and report abnormalities immediately to Control.',
+    isDefault: true,
+  },
+  {
+    _id: 'sys-do-letter',
+    title: 'D.O. Letter to DRM / Branch Officer',
+    category: 'Office Admin',
+    docType: 'D.O. Letter',
+    subject: 'Personal attention requested for urgent staff / depot infrastructure requirement',
+    roughPoints:
+      'Highlight pressing operational bottleneck affecting punctuality or staff welfare, actions already initiated at unit level, and request personal intervention for early sanction/resolution.',
+    isDefault: true,
+  },
+  {
+    _id: 'sys-notesheet-dfa',
+    title: 'Note-Sheet (DFA) for Competent Approval',
+    category: 'Office Admin',
+    docType: 'Note-Sheet (DFA)',
+    subject: 'Submission of proposal and Draft For Approval (DFA) for kind sanction',
+    roughPoints:
+      'Background of the case received vide reference letter. Applicable Railway Board / IREM rule position examined. Financial / manpower implication assessed. Draft letter placed alongside for kind perusal and approval of competent authority.',
     isDefault: true,
   },
 ];
@@ -361,8 +502,33 @@ export interface DraftLetterInput {
 
 function buildDeterministicDraftHtml(input: DraftLetterInput): string {
   const docType = (input.customDocType || input.docType || 'Letter').trim();
+  const isNoteSheet = /note-?sheet|dfa/i.test(docType);
   const isMemoOrNote = /^(memo|note|office order|circular)$/i.test(docType);
   const lines: string[] = [];
+
+  const rawParas = String(input.roughPoints || '')
+    .split(/\n+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  if (isNoteSheet) {
+    lines.push('<p style="text-align: center;"><b><u>OFFICE NOTE-SHEET</u></b></p>');
+    if (input.subject?.trim()) {
+      lines.push(`<p><b>Sub:</b> ${escapeHtml(input.subject.trim())}</p>`);
+    }
+    if (input.reference?.trim()) {
+      lines.push(`<p><b>Ref:</b> ${escapeHtml(input.reference.trim())}</p>`);
+    }
+    let idx = 1;
+    for (const para of rawParas) {
+      lines.push(`<p>${idx}. ${escapeHtml(para)}</p>`);
+      idx++;
+    }
+    lines.push(
+      `<p>${idx}. In view of the facts and extant rules stated above, the case is submitted for kind perusal and approval of the Draft For Approval (DFA) placed alongside.</p>`
+    );
+    return sanitizeLetterHtml(lines.join('\n'));
+  }
 
   if (isMemoOrNote) {
     lines.push(`<p style="text-align: center;"><b>${escapeHtml(docType.toUpperCase())}</b></p>`);
@@ -378,11 +544,6 @@ function buildDeterministicDraftHtml(input: DraftLetterInput): string {
   if (input.reference?.trim()) {
     lines.push(`<p><b>Ref:</b> ${escapeHtml(input.reference.trim())}</p>`);
   }
-
-  const rawParas = String(input.roughPoints || '')
-    .split(/\n+/)
-    .map((p) => p.trim())
-    .filter(Boolean);
 
   if (!isMemoOrNote) {
     lines.push('<p style="text-indent: 40px;">With reference to the subject cited above, it is respectfully submitted for kind consideration and necessary action as detailed below.</p>');
@@ -443,7 +604,17 @@ INPUT:
 - POINTS / CONTENT: ${input.roughPoints}
 `;
   } else {
-    if (docType === 'Memo' || docType === 'Note') {
+    if (/note-?sheet|dfa/i.test(docType)) {
+      formatGuide = `
+- AUTHENTIC INDIAN RAILWAYS NOTE-SHEET (टिप्पणी शीट / DFA):
+- TITLE: Center align <p style="text-align: center;"><b><u>OFFICE NOTE-SHEET</u></b></p> (or <b><u>टिप्पणी शीट (OFFICE NOTE-SHEET)</u></b> if Hindi/Bilingual).
+- NO SALUTATION ("To," / "Dear Sir" forbidden). Start directly with "<b>Sub:</b>" and "<b>Ref:</b>" (if provided).
+- NUMBERED PARAGRAPHS: Format as crisp sequentially numbered office noting paragraphs (1., 2., 3., 4.) covering:
+  1. <b>Background / Facts:</b> concise factual context.
+  2. <b>Rule Position:</b> relevant extant rules / Railway Board / IREM reference mentioned in input (never invent fake circular numbers).
+  3. <b>Proposal / Financial Implication:</b> exact action sought.
+  4. Closing para: "Submitted for kind perusal and approval of the Draft For Approval (DFA) placed alongside." (or official Hindi equivalent "कृपया अवलोकनार्थ एवं संलग्न अनुमोदनार्थ मसौदे (DFA) के अनुमोदनार्थ प्रस्तुत।").`;
+    } else if (docType === 'Memo' || docType === 'Note') {
       formatGuide = `
 - TITLE: Center align a Title "${docType.toUpperCase()}" using <p style="text-align: center;"><b>${docType.toUpperCase()}</b></p>.
 - NO SALUTATION: Do NOT use 'To,' or 'Dear Sir'. Start directly with "<b>Sub:</b>".
@@ -547,7 +718,7 @@ export async function refineOfficeLetterWithAI(params: {
     expand: 'Expand with appropriate formal official context, justification, and polite government phrasing while keeping every original fact accurate.',
     polite: 'Adjust the tone to be highly respectful, courteous, and diplomatic while remaining formal.',
     strict: 'Adjust the tone to be firm, directive, and compliant-oriented as issued by a senior supervisory authority.',
-    'to-hindi': 'Translate accurately into formal Official Rajbhasha Hindi (Devanagari script), preserving structure, names, letter numbers, and HTML tags.',
+    'to-hindi': 'Translate accurately into formal Official Rajbhasha Hindi (Devanagari script) using authentic Indian Railways administrative vocabulary (e.g., कार्यालय आदेश, ज्ञापन, परिपत्र, पृष्ठांकन, यथोपरि, सक्षम प्राधिकारी, कृपया अवलोकनार्थ एवं अनुमोदनार्थ प्रस्तुत). Preserve structure, names, letter numbers, and HTML tags.',
     'to-english': 'Translate accurately into crisp Official Indian Government English, preserving structure, names, letter numbers, and HTML tags.',
     custom: params.customInstruction?.trim() || 'Improve grammar, clarity, and official tone.',
   };
