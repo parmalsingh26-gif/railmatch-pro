@@ -16,6 +16,8 @@ import {
   CornerDownLeft,
   FileSpreadsheet,
   FilePenLine,
+  Info,
+  Layers,
 } from 'lucide-react';
 
 const CITY_PRESETS = [
@@ -217,6 +219,8 @@ export const CommandSearchModal: React.FC<CommandSearchModalProps> = ({
                   <NavItem icon={FileSpreadsheet} label="TA & Contingency Bill Studio" onSelect={() => handleSelectTab('ta-studio')} />
                   <NavItem icon={FilePenLine} label="Office Letter & Memo Studio" onSelect={() => handleSelectTab('office-letters')} />
                   <NavItem icon={BookOpen} label="IREM Para 226 Rule Guide" onSelect={() => handleSelectTab('guide')} />
+                  <NavItem icon={Info} label="About & Founding Team" onSelect={() => handleSelectTab('about')} />
+                  <NavItem icon={Layers} label="Pricing & Business Model" onSelect={() => handleSelectTab('pricing')} />
                   {isLoggedIn ? (
                     <NavItem icon={LayoutDashboard} label="My Dashboard" onSelect={() => handleSelectTab('dashboard')} />
                   ) : (

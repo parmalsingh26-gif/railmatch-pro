@@ -72,10 +72,23 @@ async function startServer() {
           },
         }
         : false,
+      hsts: ENV.IS_PRODUCTION
+        ? { maxAge: 31536000, includeSubDomains: true, preload: true }
+        : false,
+      frameguard: { action: 'deny' },
       crossOriginEmbedderPolicy: false,
       referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
     })
   );
+
+  // Restrict unused device APIs while allowing microphone on same origin for Live Voice Sahayak
+  app.use((_req, res, next) => {
+    res.setHeader(
+      'Permissions-Policy',
+      'camera=(), geolocation=(), payment=(), usb=(), magnetometer=(), gyroscope=(), microphone=(self)'
+    );
+    next();
+  });
 
   // Strict CORS allowlist in production; open localhost in dev
   app.use(
@@ -223,6 +236,13 @@ async function startServer() {
         'Allow: /transfers/',
         'Disallow: /api/',
         'Disallow: /admin',
+        'Disallow: /dashboard',
+        'Disallow: /profile',
+        'Disallow: /chats',
+        'Disallow: /saved',
+        'Disallow: /history',
+        'Disallow: /*.env',
+        'Disallow: /*.map',
         `Sitemap: ${base}/sitemap.xml`,
       ].join('\n')
     );

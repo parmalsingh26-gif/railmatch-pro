@@ -1,7 +1,7 @@
 {
-  "name": "IRMutual — Indian Railways Mutual Transfer Portal",
+  "name": "IRMutual — Railway Workforce SaaS",
   "short_name": "IRMutual",
-  "description": "Find verified Indian Railways mutual transfer partners, 3-way chains, live zone analytics, and official Annexure-A PDF forms across all 18 zones.",
+  "description": "Cloud workforce SaaS for Indian Railways personnel: 2-way & 3-way mutual transfer matching, 7th CPC TA & Contingency billing, and bilingual official letters.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

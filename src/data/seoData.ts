@@ -178,7 +178,8 @@ export const STATIC_SEO_PATHS: Array<{ path: string; priority: string; changefre
   { path: '/ta-calculator', priority: '0.9', changefreq: 'weekly', tab: 'ta-studio' },
   { path: '/office-letters', priority: '0.9', changefreq: 'weekly', tab: 'office-letters' },
   { path: '/about', priority: '0.7', changefreq: 'monthly', tab: 'about' },
-  { path: '/privacy-policy', priority: '0.5', changefreq: 'monthly', tab: 'privacy' },
+  { path: '/pricing', priority: '0.8', changefreq: 'monthly', tab: 'pricing' },
+  { path: '/privacy', priority: '0.6', changefreq: 'monthly', tab: 'privacy' },
   { path: '/terms', priority: '0.5', changefreq: 'monthly', tab: 'terms' },
   { path: '/disclaimer', priority: '0.5', changefreq: 'monthly', tab: 'disclaimer' },
   { path: '/contact', priority: '0.7', changefreq: 'monthly', tab: 'contact' },
@@ -236,19 +237,24 @@ export const STATIC_SEO_META: Record<string, { title: string; h1: string; descri
     description: 'Draft formal Indian Railways Letters, Memos, Office Notes, Proposals, Circulars & D.O. Letters in Hindi, English or Bilingual format. Scan letters for Auto-Reply and export searchable A4 PDF & Word (.docx).',
   },
   about: {
-    title: 'About IRMutual — Indian Railways Mutual Transfer Portal',
-    h1: 'About IRMutual (irmutual.in)',
-    description: 'Learn how IRMutual helps Indian Railways employees discover direct & 3-way mutual transfer partners across all 18 zones for free with zero middlemen.',
+    title: 'About IRMutual & Founding Team | Railway Workforce SaaS',
+    h1: 'About IRMutual & Founding Team',
+    description: 'Meet the co-founders building IRMutual in Jaipur, India — cloud SaaS for Indian Railways mutual transfers, 7th CPC TA bills & official bilingual correspondence.',
+  },
+  pricing: {
+    title: 'Pricing & SaaS Business Model | IRMutual',
+    h1: 'Pricing & Business Model — Transparent Freemium SaaS',
+    description: 'Explore IRMutual Early Access free tier and planned Pro & Office Workspace SaaS plans for Indian Railways mutual transfers, TA billing & official drafting.',
   },
   privacy: {
     title: 'Privacy Policy — IRMutual (irmutual.in)',
     h1: 'Privacy Policy — IRMutual (irmutual.in)',
-    description: 'Read how IRMutual protects employee privacy, masks guest phone numbers, encrypts live chat, and follows India DPDP Act 2023 guidelines.',
+    description: 'Read how IRMutual protects employee privacy across mutual transfers, TA billing, and OCR drafting in alignment with India DPDP Act 2023 guidelines.',
   },
   terms: {
-    title: 'Terms of Use — IRMutual (irmutual.in)',
-    h1: 'Terms of Use — IRMutual (irmutual.in)',
-    description: 'Terms and conditions for using IRMutual independent mutual transfer directory, chain matching tools, and official proforma generators.',
+    title: 'Terms of Service — IRMutual (irmutual.in)',
+    h1: 'Terms of Service — IRMutual (irmutual.in)',
+    description: 'Terms of service governing IRMutual cloud SaaS tools for mutual transfer matching, TA & Contingency calculations, and official correspondence drafting.',
   },
   disclaimer: {
     title: 'Disclaimer — Independent Railway Portal | IRMutual',
@@ -256,9 +262,9 @@ export const STATIC_SEO_META: Record<string, { title: string; h1: string; descri
     description: 'IRMutual (irmutual.in) is an independent matching portal and is not affiliated with Indian Railways, Ministry of Railways, IRCTC, or HRMS.',
   },
   contact: {
-    title: 'Contact & Listing Removal Support | IRMutual',
+    title: 'Contact & Support — Jaipur, India | IRMutual',
     h1: 'Contact, Support & Grievance Desk',
-    description: 'Contact IRMutual support for outdated listing takedowns, account recovery assistance, grievance redressal, or feedback on irmutual.in.',
+    description: 'Contact IRMutual support at support@irmutual.in for account help, data removal, Early Access team workspaces, or leadership verification.',
   },
 };
 
@@ -292,7 +298,7 @@ const APP_INTERNAL_ROUTES = new Set([
   '/register',
 ]);
 
-const LEGAL_TABS = new Set(['about', 'privacy', 'terms', 'disclaimer', 'contact']);
+const LEGAL_TABS = new Set(['about', 'pricing', 'privacy', 'terms', 'disclaimer', 'contact']);
 
 function clampMetaTitle(raw: string): string {
   if (raw.length <= 64) return raw;
@@ -316,6 +322,23 @@ export function resolveSeoMetadataForPath(pathname: string): ResolvedSeoMeta {
       breadcrumbs: [
         { name: 'Home', path: '/' },
         { name: 'Account', path: clean },
+      ],
+    };
+  }
+
+  if (clean === '/privacy-policy') {
+    const meta = STATIC_SEO_META.privacy;
+    return {
+      tab: 'privacy',
+      title: clampMetaTitle(meta.title),
+      h1: meta.h1,
+      description: meta.description,
+      canonicalPath: '/privacy',
+      isKnown: true,
+      kind: 'legal',
+      breadcrumbs: [
+        { name: 'Home', path: '/' },
+        { name: 'Privacy Policy', path: '/privacy' },
       ],
     };
   }

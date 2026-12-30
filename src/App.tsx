@@ -33,6 +33,9 @@ import {
   Calculator,
   FileSpreadsheet,
   FilePenLine,
+  Info,
+  Layers,
+  Mail,
 } from 'lucide-react';
 import type { TransferCardData } from './components/TransferCard';
 import ExploreHome from './components/ExploreHome';
@@ -771,6 +774,33 @@ function AppContent() {
                       </button>
                     );
                   })}
+                  <div className="my-2 mx-4 border-t border-white/10" />
+                  {[
+                    { id: 'about', label: lang === 'hi' ? 'हमारे बारे में व टीम' : 'About & Team', icon: Info },
+                    { id: 'pricing', label: lang === 'hi' ? 'प्लान व बिज़नेस मॉडल' : 'Pricing & Model', icon: Layers },
+                    { id: 'contact', label: lang === 'hi' ? 'संपर्क व सहायता' : 'Contact & Support', icon: Mail },
+                  ].map((item) => {
+                    const Icon = item.icon;
+                    const active = activeTab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        onClick={() => handleNavigate(item.id)}
+                        className={cn(
+                          'w-full flex items-center gap-3 px-5 py-2 text-[12.5px] font-medium transition-colors cursor-pointer',
+                          active
+                            ? 'text-white bg-white/12 border-r-2 border-amber-400'
+                            : 'text-teal-100/75 hover:text-white hover:bg-white/[0.05]'
+                        )}
+                      >
+                        <Icon
+                          size={15}
+                          className={active ? 'text-amber-300' : 'text-teal-200/60'}
+                        />
+                        <span className="truncate">{item.label}</span>
+                      </button>
+                    );
+                  })}
                 </nav>
 
                 <div className="p-4 border-t border-white/10 space-y-2">
@@ -931,9 +961,17 @@ function AppContent() {
                     {activeTab === 'guide' && <RailwayRuleGuide />}
                     {activeTab === 'admin' && <AdminPanel />}
                     {activeTab === 'architecture' && <ArchitectureDocs />}
-                    {['about', 'privacy', 'terms', 'disclaimer', 'contact'].includes(activeTab) && (
+                    {['about', 'pricing', 'privacy', 'terms', 'disclaimer', 'contact'].includes(activeTab) && (
                       <LegalPages
-                        page={activeTab as 'about' | 'privacy' | 'terms' | 'disclaimer' | 'contact'}
+                        page={
+                          activeTab as
+                            | 'about'
+                            | 'pricing'
+                            | 'privacy'
+                            | 'terms'
+                            | 'disclaimer'
+                            | 'contact'
+                        }
                         onNavigate={handleNavigate}
                       />
                     )}
@@ -948,14 +986,14 @@ function AppContent() {
         <footer className="relative z-10 glass-island border-x-0 border-b-0 rounded-none mt-auto pb-20 lg:pb-0">
           <div className="max-w-[1400px] mx-auto px-5 sm:px-8 py-10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8 text-xs">
             <div className="space-y-3">
-              <BrandLogo size={40} showWordmark subtitle="irmutual.in • Mutual Transfer Portal" />
+              <BrandLogo size={40} showWordmark subtitle="irmutual.in • Railway Workforce SaaS" />
               <p className="text-[#5C625F] dark:text-[#98A29E] leading-relaxed">
-                Free, independent mutual transfer directory for Indian Railways personnel across all
-                18 zones &amp; 70+ divisions. Discover 2-way &amp; 3-way chains, live zone analytics,
-                and print official Annexure-A PDF proformas.
+                Cloud workforce SaaS for Indian Railways personnel across all 18 zones &amp; 70+
+                divisions — combining 2-way &amp; 3-way mutual transfer matching, 7th CPC TA &amp;
+                Contingency billing, and bilingual official letter drafting.
               </p>
               <div className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold tracking-wider px-2.5 py-1 rounded-full bg-[#E4F2ED] dark:bg-teal-950/60 text-[#0A2E2E] dark:text-teal-300">
-                18 ZONES • 70+ DIVISIONS • 100% FREE
+                WORKFORCE SAAS • 18 ZONES • JAIPUR, INDIA
               </div>
             </div>
 
@@ -1028,11 +1066,12 @@ function AppContent() {
               </div>
               <ul className="space-y-1.5 text-[#5C625F] dark:text-[#98A29E]">
                 {[
-                  { label: 'About Us', href: '/about', tab: 'about' },
-                  { label: 'Privacy Policy', href: '/privacy-policy', tab: 'privacy' },
-                  { label: 'Terms of Use', href: '/terms', tab: 'terms' },
+                  { label: 'About & Team', href: '/about', tab: 'about' },
+                  { label: 'Pricing & Business Model', href: '/pricing', tab: 'pricing' },
+                  { label: 'Privacy Policy', href: '/privacy', tab: 'privacy' },
+                  { label: 'Terms of Service', href: '/terms', tab: 'terms' },
                   { label: 'Disclaimer', href: '/disclaimer', tab: 'disclaimer' },
-                  { label: 'Contact & Listing Removal', href: '/contact', tab: 'contact' },
+                  { label: 'Contact & Support', href: '/contact', tab: 'contact' },
                 ].map((link) => (
                   <li key={link.href}>
                     <a
@@ -1062,7 +1101,7 @@ function AppContent() {
           </div>
           <div className="border-t border-[#0A2E2E]/10 dark:border-white/10">
             <div className="max-w-[1400px] mx-auto px-5 sm:px-8 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-[#5C625F] dark:text-[#98A29E]">
-              <p>© {new Date().getFullYear()} IRMutual (irmutual.in). Independent employee portal — not affiliated with Ministry of Railways / HRMS.</p>
+              <p>© {new Date().getFullYear()} IRMutual (irmutual.in) · Jaipur, Rajasthan, India. Independent SaaS platform — not affiliated with Ministry of Railways / HRMS.</p>
               <a href="mailto:support@irmutual.in" className="font-mono font-semibold text-[#0D6B5E] dark:text-teal-300 hover:underline">
                 support@irmutual.in
               </a>

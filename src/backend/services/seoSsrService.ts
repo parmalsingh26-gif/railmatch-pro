@@ -12,6 +12,7 @@ import { TransferRequest } from '../models/TransferRequest';
 import { isDbConnected } from '../config/db';
 import { escapeRegex, sanitizeEmployeeDisplayName } from '../../data/railwayMasterData';
 import { cache } from './cacheService';
+import { COMPANY_INFO, FOUNDING_TEAM } from '../../config/companyInfo';
 
 export interface SsrSeoPayload {
   status: number;
@@ -138,37 +139,44 @@ function buildRouteParagraphs(meta: ResolvedSeoMeta, totalActive: number, routeC
   }
   if (meta.tab === 'privacy') {
     return [
-      'IRMutual (irmutual.in) respects employee privacy in alignment with India DPDP Act 2023. Mobile numbers remain masked for logged-out visitors, passwords are stored using bcrypt hashing, and live chat supports DTLS-encrypted WebRTC peer-to-peer messaging.',
-      'We never sell, rent, or share employee contact data with third-party agents. Users can pause, mark Transfer Completed, or request permanent deletion anytime via support@irmutual.in.',
+      `${COMPANY_INFO.name} (${COMPANY_INFO.hostname}) respects employee privacy across Mutual Transfer matching, 7th CPC TA & Contingency Billing, and Official Letter OCR drafting in alignment with India DPDP Act 2023.`,
+      `Data runs over encrypted HTTPS/TLS transit with guest phone masking, salted password hashing, and DTLS-encrypted WebRTC chat. Request access, correction, or permanent deletion anytime via ${COMPANY_INFO.supportEmail}.`,
+    ];
+  }
+  if (meta.tab === 'pricing') {
+    return [
+      `${COMPANY_INFO.name} follows a transparent Freemium SaaS business model. All live features—mutual transfer search, 7th CPC TA & Contingency billing (G.A. 31 / WR), and official letter drafting—are currently 100% free (₹0) during Early Access with no payment gateway or paid checkout active today.`,
+      `${COMPANY_INFO.businessModelStatement} Optional Pro Individual subscriptions and usage-based API / Office Workspace plans are planned for future commercial rollout with transparent pricing announced ahead of launch.`,
     ];
   }
   if (meta.tab === 'terms') {
     return [
-      'By using IRMutual (irmutual.in), you confirm that your transfer listing represents a genuine Indian Railways employee request with accurate posting, grade pay, and roster category information. Unauthorized brokers, fees, or misleading listings are strictly prohibited.',
-      'Always independently verify service sheets, HRMS IDs, reservation roster eligibility, and medical fitness before filing joint mutual transfer consent on official Indian Railways HRMS.',
+      `These Terms of Service govern use of ${COMPANY_INFO.name} (${COMPANY_INFO.hostname}) SaaS modules on an as-is, as-available basis. Listings must represent genuine Indian Railways employees; unauthorized brokers, fees, scraping, or abuse are strictly prohibited.`,
+      `Always verify service sheets, HRMS IDs, reservation roster eligibility, TA entitlements, and official correspondence formats with your Controlling Officer / Sr. DPO. Legal enquiries: ${COMPANY_INFO.supportEmail}.`,
     ];
   }
   if (meta.tab === 'disclaimer') {
     return [
-      'IRMutual (irmutual.in) is an independent employee matching platform and is not affiliated with, endorsed by, or operated by the Ministry of Railways, Indian Railways, Railway Board, IRCTC, or hrms.indianrail.gov.in.',
+      'IRMutual (irmutual.in) is an independent software platform and is not affiliated with, endorsed by, or operated by the Ministry of Railways, Indian Railways, Railway Board, IRCTC, or hrms.indianrail.gov.in.',
       'All official mutual transfer approvals, seniority rules, and NOC clearances are strictly governed by IREM Vol-I Para 226 and applicable Railway Board RBE circulars.',
     ];
   }
   if (meta.tab === 'about') {
+    const founderNames = FOUNDING_TEAM.map((f) => `${f.name} (${f.role})`).join(', ');
     return [
-      'IRMutual (irmutual.in) is a free, independent Indian Railways mutual transfer portal covering all 18 zones and 70+ divisions. We help Loco Pilots, ALP, Trackmen, Station Masters, Technicians, Guards, Clerks, and Engineers discover direct 2-way and 3-way chain transfer partners with zero middlemen.',
-      'Key tools include smart natural-language and Hindi/English voice search (Live Sahayak), real-data Zone Demand Analytics, IREM Para 226 Eligibility Checker, Auto Match Alerts, Shareable PNG Posters, and 7 official A4 PDF proformas.',
+      `${COMPANY_INFO.name} (${COMPANY_INFO.hostname}) is a cloud-based workforce SaaS platform headquartered in ${COMPANY_INFO.hqLocation}, founded in ${COMPANY_INFO.foundedYear}. Our software suite combines 2-way & 3-way mutual transfer matching across all 18 zones, deterministic 7th CPC TA & Contingency billing (G.A. 31 & WR), and bilingual official letter/memo drafting with OCR scan-to-reply.`,
+      `Leadership Team: ${founderNames}. ${COMPANY_INFO.businessModelStatement} Official inquiries: ${COMPANY_INFO.supportEmail}.`,
     ];
   }
   if (meta.tab === 'contact') {
     return [
-      'For outdated listing removals, wrong phone number reports, account assistance, or grievance redressal, email support@irmutual.in with your HRMS ID or listing details. Typical response time is 24–48 hours.',
-      'You can also click the Report flag directly on any listing card to submit it for immediate administrator review. Never send passwords or OTPs by email.',
+      `Contact ${COMPANY_INFO.name} (${COMPANY_INFO.hqLocation}) at ${COMPANY_INFO.supportEmail} for support, Early Access office workspaces, permanent listing/data removal, or grievance redressal. Support hours: ${COMPANY_INFO.supportHours} (${COMPANY_INFO.responseTime}).`,
+      `Leadership verification: ${FOUNDING_TEAM.map((f) => `${f.name} — ${f.role}`).join(' | ')}. Never send passwords or OTPs by email.`,
     ];
   }
   return [
-    `IRMutual (irmutual.in) is India's independent mutual transfer portal for Indian Railways employees, connecting ${activeLabel} active transfer requests across all 18 zones and 70+ divisions including NWR, WR, WCR, NR, CR, ECR, ER, SR, SCR, NCR, NER, SER, SECR, ECoR, SWR, NFR, and SCoR.`,
-    'Find direct 1-to-1 swaps and 3-way closed-loop mutual transfer chains for ALP, Trackman, Group D Helper, Station Master, Technician, Pointsman, Train Manager (Goods Guard), Ticket Clerk, TTE, JE, and SSE. Ask Live Voice Sahayak in Hindi or English, check IREM Vol-I Para 226 rules, analyze live zone demand, and print 7 official A4 PDF proformas free.',
+    `${COMPANY_INFO.name} (${COMPANY_INFO.hostname}) is a cloud workforce SaaS platform for Indian Railways personnel, connecting ${activeLabel} active mutual transfer requests across all 18 zones and 70+ divisions alongside deterministic 7th CPC TA & Contingency billing and bilingual official correspondence tools.`,
+    'Find direct 1-to-1 swaps and 3-way closed-loop mutual transfer chains for ALP, Trackman, Group D Helper, Station Master, Technician, Pointsman, Train Manager (Goods Guard), Ticket Clerk, TTE, JE, and SSE. Ask Live Voice Sahayak in Hindi or English, check IREM Vol-I Para 226 rules, generate G.A. 31 / WR TA bills, draft Rajbhasha memos, and print 7 official A4 PDF proformas.',
   ];
 }
 
@@ -279,10 +287,10 @@ function renderSemanticRootHtml(
       <a href="/">Explore</a>
       <a href="/directory">Directory</a>
       <a href="/matches">Matches</a>
-      <a href="/zone-analytics">Analytics</a>
-      <a href="/forms-proforma">Forms &amp; PDF</a>
-      <a href="/calculator">Calculator</a>
-      <a href="/irem-rules">IREM Rules</a>
+      <a href="/ta-calculator">TA Bill</a>
+      <a href="/office-letters">Office Letters</a>
+      <a href="/pricing">Pricing</a>
+      <a href="/about">About</a>
     </nav>
   </header>
   <main>
@@ -323,13 +331,14 @@ function renderSemanticRootHtml(
     </div>
   </main>
   <footer class="irm-ssr-ftr">
-    <p>Independent Indian Railways Mutual Transfer Directory — not affiliated with Ministry of Railways / IRCTC / HRMS.</p>
+    <p>© ${new Date().getFullYear()} ${esc(COMPANY_INFO.name)} (${esc(COMPANY_INFO.hostname)}) · ${esc(COMPANY_INFO.hqLocation)} — Independent SaaS platform, not affiliated with Ministry of Railways / IRCTC / HRMS. Contact: <a href="mailto:${esc(COMPANY_INFO.supportEmail)}">${esc(COMPANY_INFO.supportEmail)}</a></p>
     <nav aria-label="Footer">
-      <a href="/about">About Us</a>
-      <a href="/privacy-policy">Privacy Policy</a>
-      <a href="/terms">Terms of Use</a>
+      <a href="/about">About &amp; Team</a>
+      <a href="/pricing">Pricing</a>
+      <a href="/privacy">Privacy Policy</a>
+      <a href="/terms">Terms of Service</a>
       <a href="/disclaimer">Disclaimer</a>
-      <a href="/contact">Contact &amp; Support</a>
+      <a href="/contact">Contact</a>
       <a href="/sitemap.xml">Sitemap</a>
     </nav>
   </footer>
@@ -362,19 +371,107 @@ export async function buildSsrSeoPayload(pathname: string, baseUrl: string): Pro
     })),
   };
 
-  const pageLd = {
-    '@context': 'https://schema.org',
-    '@type': 'WebPage',
-    name: meta.title,
-    url: canonicalUrl,
-    description: meta.description,
-    inLanguage: ['en-IN', 'hi-IN'],
-    isPartOf: {
-      '@type': 'WebSite',
-      name: 'IRMutual',
-      url: cleanBase,
-    },
-  };
+  const founderLdList = FOUNDING_TEAM.map((f) => {
+    const person: Record<string, any> = {
+      '@type': 'Person',
+      name: f.name,
+      jobTitle: f.role,
+      email: f.email,
+      image: `${cleanBase}${f.photo}`,
+      address: {
+        '@type': 'PostalAddress',
+        addressLocality: COMPANY_INFO.hqCity,
+        addressRegion: COMPANY_INFO.hqRegion,
+        addressCountry: COMPANY_INFO.hqCountry,
+      },
+    };
+    if (f.linkedinUrl) {
+      person.sameAs = [f.linkedinUrl];
+    }
+    return person;
+  });
+
+  const pageLd =
+    meta.tab === 'about'
+      ? {
+          '@context': 'https://schema.org',
+          '@type': 'AboutPage',
+          name: meta.title,
+          url: canonicalUrl,
+          description: meta.description,
+          inLanguage: ['en-IN', 'hi-IN'],
+          isPartOf: {
+            '@type': 'WebSite',
+            name: COMPANY_INFO.name,
+            url: cleanBase,
+          },
+          mainEntity: {
+            '@type': 'Organization',
+            name: COMPANY_INFO.name,
+            url: cleanBase,
+            logo: `${cleanBase}/logo.png`,
+            foundingDate: String(COMPANY_INFO.foundedYear),
+            email: COMPANY_INFO.supportEmail,
+            address: {
+              '@type': 'PostalAddress',
+              addressLocality: COMPANY_INFO.hqCity,
+              addressRegion: COMPANY_INFO.hqRegion,
+              addressCountry: COMPANY_INFO.hqCountry,
+            },
+            contactPoint: {
+              '@type': 'ContactPoint',
+              contactType: 'customer support',
+              email: COMPANY_INFO.supportEmail,
+              availableLanguage: ['English', 'Hindi'],
+            },
+            founder: founderLdList,
+          },
+        }
+      : meta.tab === 'pricing'
+        ? {
+            '@context': 'https://schema.org',
+            '@type': 'WebPage',
+            name: meta.title,
+            url: canonicalUrl,
+            description: meta.description,
+            inLanguage: ['en-IN', 'hi-IN'],
+            isPartOf: {
+              '@type': 'WebSite',
+              name: COMPANY_INFO.name,
+              url: cleanBase,
+            },
+            mainEntity: {
+              '@type': ['SoftwareApplication', 'WebApplication'],
+              name: COMPANY_INFO.name,
+              url: cleanBase,
+              applicationCategory: 'BusinessApplication',
+              operatingSystem: 'Web',
+              offers: [
+                {
+                  '@type': 'Offer',
+                  name: 'Free / Early Access',
+                  price: '0',
+                  priceCurrency: 'INR',
+                  availability: 'https://schema.org/InStock',
+                  description:
+                    'All live modules are free during Early Access with no payment required today; paid Pro and API/Office Workspace plans are planned for future release.',
+                },
+              ],
+            },
+          }
+        : {
+            '@context': 'https://schema.org',
+            '@type': 'WebPage',
+            name: meta.title,
+            url: canonicalUrl,
+            description: meta.description,
+            inLanguage: ['en-IN', 'hi-IN'],
+            isPartOf: {
+              '@type': 'WebSite',
+              name: COMPANY_INFO.name,
+              url: cleanBase,
+            },
+          };
 
   const extraHeadParts = [
     `<link rel="alternate" hreflang="en-IN" href="${esc(canonicalUrl)}" />`,
