@@ -452,6 +452,7 @@
   background: #ffffff;
   color: #141414;
   font-size: 12pt;
+  font-family: "Times New Roman", "Noto Sans Devanagari", "Kohinoor Devanagari", "Mangal", "Noto Sans", serif;
   position: relative;
   box-sizing: border-box;
   border-radius: 2px;
@@ -484,6 +485,23 @@
 .office-print-page .letter-body th {
   border: 1px solid #222;
   padding: 5px 7px;
+}
+.office-print-page .letter-body hr {
+  border: 0;
+  border-top: 1px solid #555;
+  margin: 10px 0;
+}
+.office-print-page .letter-body s,
+.office-print-page .letter-body strike {
+  text-decoration: line-through;
+}
+.office-print-page .letter-body sup {
+  font-size: 0.72em;
+  vertical-align: super;
+}
+.office-print-page .letter-body sub {
+  font-size: 0.72em;
+  vertical-align: sub;
 }
 
 .office-print-page .meta-row {

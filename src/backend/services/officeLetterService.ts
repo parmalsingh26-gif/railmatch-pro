@@ -500,8 +500,35 @@ export interface DraftLetterInput {
   customHeader?: string;
 }
 
+const SCRIPT_REGEX_BY_LANG: Record<string, RegExp> = {
+  Hindi: /[\u0900-\u097F]/g,
+  Marathi: /[\u0900-\u097F]/g,
+  Sanskrit: /[\u0900-\u097F]/g,
+  'Bilingual (Hindi + English)': /[\u0900-\u097F]/g,
+  Gujarati: /[\u0A80-\u0AFF]/g,
+  Bengali: /[\u0980-\u09FF]/g,
+  Tamil: /[\u0B80-\u0BFF]/g,
+  Telugu: /[\u0C00-\u0C7F]/g,
+  Kannada: /[\u0C80-\u0CFF]/g,
+  Malayalam: /[\u0D00-\u0D7F]/g,
+  Punjabi: /[\u0A00-\u0A7F]/g,
+  Odia: /[\u0B00-\u0B7F]/g,
+  Urdu: /[\u0600-\u06FF]/g,
+};
+
+function matchesTargetScript(html: string, langLabel: string): boolean {
+  const re = SCRIPT_REGEX_BY_LANG[langLabel];
+  if (!re) return true;
+  const plain = String(html || '').replace(/<[^>]+>/g, '');
+  const matches = plain.match(re);
+  return Boolean(matches && matches.length >= 8);
+}
+
 function buildDeterministicDraftHtml(input: DraftLetterInput): string {
   const docType = (input.customDocType || input.docType || 'Letter').trim();
+  const langLabel = String(input.language || 'English').trim();
+  const isHindi = langLabel === 'Hindi';
+  const isBilingual = langLabel === 'Bilingual (Hindi + English)';
   const isNoteSheet = /note-?sheet|dfa/i.test(docType);
   const isMemoOrNote = /^(memo|note|office order|circular)$/i.test(docType);
   const lines: string[] = [];
@@ -512,12 +539,18 @@ function buildDeterministicDraftHtml(input: DraftLetterInput): string {
     .filter(Boolean);
 
   if (isNoteSheet) {
-    lines.push('<p style="text-align: center;"><b><u>OFFICE NOTE-SHEET</u></b></p>');
+    lines.push(
+      isHindi
+        ? '<p style="text-align: center;"><b><u>कार्यालय टिप्पणी शीट</u></b></p>'
+        : isBilingual
+          ? '<p style="text-align: center;"><b><u>टिप्पणी शीट (OFFICE NOTE-SHEET)</u></b></p>'
+          : '<p style="text-align: center;"><b><u>OFFICE NOTE-SHEET</u></b></p>'
+    );
     if (input.subject?.trim()) {
-      lines.push(`<p><b>Sub:</b> ${escapeHtml(input.subject.trim())}</p>`);
+      lines.push(`<p><b>${isHindi ? 'विषय:' : isBilingual ? 'विषय / Sub:' : 'Sub:'}</b> ${escapeHtml(input.subject.trim())}</p>`);
     }
     if (input.reference?.trim()) {
-      lines.push(`<p><b>Ref:</b> ${escapeHtml(input.reference.trim())}</p>`);
+      lines.push(`<p><b>${isHindi ? 'संदर्भ:' : isBilingual ? 'संदर्भ / Ref:' : 'Ref:'}</b> ${escapeHtml(input.reference.trim())}</p>`);
     }
     let idx = 1;
     for (const para of rawParas) {
@@ -525,30 +558,55 @@ function buildDeterministicDraftHtml(input: DraftLetterInput): string {
       idx++;
     }
     lines.push(
-      `<p>${idx}. In view of the facts and extant rules stated above, the case is submitted for kind perusal and approval of the Draft For Approval (DFA) placed alongside.</p>`
+      isHindi
+        ? `<p>${idx}. उपर्युक्त तथ्यों एवं प्रचलित नियमों के आलोक में, संलग्न अनुमोदनार्थ मसौदे (DFA) के अवलोकन एवं अनुमोदन हेतु प्रस्तुत।</p>`
+        : `<p>${idx}. In view of the facts and extant rules stated above, the case is submitted for kind perusal and approval of the Draft For Approval (DFA) placed alongside.</p>`
     );
     return sanitizeLetterHtml(lines.join('\n'));
   }
 
   if (isMemoOrNote) {
-    lines.push(`<p style="text-align: center;"><b>${escapeHtml(docType.toUpperCase())}</b></p>`);
+    const titleHi = /memo/i.test(docType)
+      ? 'कार्यालय ज्ञापन'
+      : /order/i.test(docType)
+        ? 'कार्यालय आदेश'
+        : /circular/i.test(docType)
+          ? 'परिपत्र'
+          : 'कार्यालय टिप्पणी';
+    lines.push(
+      isHindi
+        ? `<p style="text-align: center;"><b>${titleHi}</b></p>`
+        : isBilingual
+          ? `<p style="text-align: center;"><b>${titleHi} / ${escapeHtml(docType.toUpperCase())}</b></p>`
+          : `<p style="text-align: center;"><b>${escapeHtml(docType.toUpperCase())}</b></p>`
+    );
   } else {
-    lines.push('<p>To,</p>');
+    lines.push(isHindi ? '<p>सेवा में,</p>' : isBilingual ? '<p>सेवा में / To,</p>' : '<p>To,</p>');
     const rec = [input.receiverName, input.receiverAddress].filter(Boolean).map((s) => escapeHtml(String(s).trim())).join('<br>');
     if (rec) lines.push(`<p>${rec}</p>`);
   }
 
   if (input.subject?.trim()) {
-    lines.push(`<p><b>Sub:</b> ${escapeHtml(input.subject.trim())}</p>`);
+    lines.push(`<p><b>${isHindi ? 'विषय:' : isBilingual ? 'विषय / Sub:' : 'Sub:'}</b> ${escapeHtml(input.subject.trim())}</p>`);
   }
   if (input.reference?.trim()) {
-    lines.push(`<p><b>Ref:</b> ${escapeHtml(input.reference.trim())}</p>`);
+    lines.push(`<p><b>${isHindi ? 'संदर्भ:' : isBilingual ? 'संदर्भ / Ref:' : 'Ref:'}</b> ${escapeHtml(input.reference.trim())}</p>`);
   }
 
   if (!isMemoOrNote) {
-    lines.push('<p style="text-indent: 40px;">With reference to the subject cited above, it is respectfully submitted for kind consideration and necessary action as detailed below.</p>');
+    lines.push(
+      isHindi
+        ? '<p>महोदय,</p><p style="text-indent: 40px;">उपर्युक्त विषय के संदर्भ में सादर निवेदन है कि नीचे उल्लिखित विवरण के अनुसार आवश्यक कार्रवाई एवं अनुमोदन प्रदान करने की कृपा करें।</p>'
+        : isBilingual
+          ? '<p>महोदय / Sir/Madam,</p><p style="text-indent: 40px;">उपर्युक्त विषय के संदर्भ में सादर निवेदन है। / With reference to the subject cited above, it is respectfully submitted as below.</p>'
+          : '<p style="text-indent: 40px;">With reference to the subject cited above, it is respectfully submitted for kind consideration and necessary action as detailed below.</p>'
+    );
   } else {
-    lines.push('<p style="text-indent: 40px;">It is brought to the notice of all concerned for information and necessary compliance regarding the subject cited above.</p>');
+    lines.push(
+      isHindi
+        ? '<p style="text-indent: 40px;">उपर्युक्त विषय के संबंध में सभी संबंधितों के सूचनार्थ एवं आवश्यक अनुपालनार्थ यह सूचित किया जाता है।</p>'
+        : '<p style="text-indent: 40px;">It is brought to the notice of all concerned for information and necessary compliance regarding the subject cited above.</p>'
+    );
   }
 
   for (const para of rawParas) {
@@ -556,10 +614,13 @@ function buildDeterministicDraftHtml(input: DraftLetterInput): string {
   }
 
   if (/^proposal$/i.test(docType)) {
-    lines.push('<p>Submitted for kind approval of the competent authority.</p>');
+    lines.push(isHindi ? '<p>सक्षम प्राधिकारी के अनुमोदनार्थ प्रस्तुत।</p>' : '<p>Submitted for kind approval of the competent authority.</p>');
   } else if (!isMemoOrNote) {
-    lines.push('<p style="text-indent: 40px;">It is therefore requested that the matter may kindly be considered favorably in accordance with extant rules.</p>');
-    lines.push('<p>Thanking you,</p><p>Yours faithfully,</p>');
+    lines.push(
+      isHindi
+        ? '<p style="text-indent: 40px;">अतः आपसे विनम्र अनुरोध है कि उपर्युक्त प्रकरण पर सहानुभूतिपूर्वक विचार कर आवश्यक आदेश प्रदान करने की कृपा करें।</p><p>सधन्यवाद,</p><p>भवदीय,</p>'
+        : '<p style="text-indent: 40px;">It is therefore requested that the matter may kindly be considered favorably in accordance with extant rules.</p><p>Thanking you,</p><p>Yours faithfully,</p>'
+    );
   }
 
   return sanitizeLetterHtml(lines.join('\n'));
@@ -647,18 +708,20 @@ INPUT:
 - Expand brief rough points into polite, crisp, authentic Indian Railways official wording ("competent authority", "extant rules", "for kind consideration and necessary action").`;
     }
 
-    const bilingualInstruction =
+    const languageRule =
       langLabel === 'Bilingual (Hindi + English)'
-        ? 'Write the document cleanly in OFFICIAL RAJBASHA BILINGUAL format: Subject & each key paragraph in crisp Hindi (Devanagari) immediately followed by its faithful official English translation.'
-        : `Write the ENTIRE document strictly in ${langLabel}.`;
+        ? 'Write the document cleanly in OFFICIAL RAJBASHA BILINGUAL format: Title, Subject, and EVERY key paragraph in crisp Hindi (Devanagari) immediately followed by its faithful official English translation.'
+        : langLabel !== 'English' && langLabel !== 'Hinglish'
+          ? `MANDATORY LANGUAGE RULE: Write 100% of the document STRICTLY in ${langLabel} native script (including Title, Salutation, Subject label, Reference label, Receiver address, ALL body paragraphs, and Closing). Translate ALL English rough points, subjects, and boilerplate into authentic official ${langLabel}. ZERO English sentences allowed!`
+          : `Write the ENTIRE document strictly in ${langLabel}.`;
 
     promptText = `
 ACT AS: Senior Government Officer (Indian Railways / Central Govt. Drafting Style).
 TASK: Draft a strictly formal ${docType} in clean HTML.
 TONE: ${toneLabel}.
-LANGUAGE: ${bilingualInstruction}
+LANGUAGE: ${languageRule}
 
-INPUT DATA:
+INPUT DATA (translate any English fields into ${langLabel} if ${langLabel} is not English):
 - TO: ${input.receiverName || 'The Concerned Authority'}, ${input.receiverAddress || ''}
 - SUBJECT: ${input.subject || ''}
 - REFERENCE: ${input.reference || 'N/A'}
@@ -669,15 +732,15 @@ CRITICAL OUTPUT RULES:
 2. Do NOT write Sender Name or Designation at the bottom (the signature block is rendered separately).
 3. Do NOT use Markdown (no **, no #, no \`\`\`). Use ONLY HTML: <p>, <b>, <i>, <u>, <br>, <ul>, <ol>, <li>, <table>.
 4. No empty <p></p> tags and no double <br><br> tags. Keep layout compact and ready to print on A4.
-5. Never number narrative paragraphs sequentially (1., 2., 3.). Use numbered lists ONLY when enumerating distinct items (e.g., list of repairs, materials, staff names), and expand each item clearly ("<b>Item:</b> detailed reason/context").
+5. Never number narrative paragraphs sequentially (1., 2., 3.). Use numbered lists ONLY when enumerating distinct items (e.g., list of repairs, materials, staff names), and expand each item clearly.
 6. Never mention AI, models, or software tools.
 
-SPECIFIC FORMAT GUIDE:
+SPECIFIC FORMAT GUIDE (adapt ALL labels/salutations/closings into ${langLabel}):
 ${formatGuide}
 `;
   }
 
-  const aiRaw = await callOfficeGemini(promptText);
+  let aiRaw = await callOfficeGemini(promptText);
   if (!aiRaw) {
     return {
       html: buildDeterministicDraftHtml(input),
@@ -687,8 +750,20 @@ ${formatGuide}
     };
   }
 
+  let cleaned = sanitizeLetterHtml(sanitizePublicLetterText(aiRaw));
+
+  // If user requested a non-Latin Indian script (Hindi, Marathi, Gujarati, Bengali, Tamil, Urdu, etc.)
+  // and the first output returned English/Latin text, run a corrective native-script conversion pass.
+  if (!matchesTargetScript(cleaned, langLabel)) {
+    const fixPrompt = `Translate 100% of the following official government document HTML STRICTLY into formal ${langLabel} using its NATIVE script (zero English sentences allowed). Preserve HTML tags (<p>, <b>, <i>, <u>, <br>, <ul>, <ol>, <li>, <table>), numbers, names, and dates. Return ONLY clean HTML:\n\n${cleaned}`;
+    const retryRaw = await callOfficeGemini(fixPrompt);
+    if (retryRaw) {
+      cleaned = sanitizeLetterHtml(sanitizePublicLetterText(retryRaw));
+    }
+  }
+
   return {
-    html: sanitizeLetterHtml(sanitizePublicLetterText(aiRaw)),
+    html: cleaned,
     letterNo: finalLetterNo,
     letterDate: formattedDate,
     usedFallback: false,
@@ -703,6 +778,7 @@ export type RefineAction =
   | 'strict'
   | 'to-hindi'
   | 'to-english'
+  | 'translate'
   | 'custom';
 
 export async function refineOfficeLetterWithAI(params: {
@@ -712,14 +788,19 @@ export async function refineOfficeLetterWithAI(params: {
   language?: string;
 }): Promise<{ html: string; usedFallback: boolean }> {
   const cleanInput = sanitizeLetterHtml(params.html);
+  const targetLang = params.language?.trim() || 'Hindi';
   const instructionMap: Record<RefineAction, string> = {
     formal: 'Rewrite in sharper, more authoritative Indian Railways / Central Govt official language while preserving every fact, number, name, and date.',
     concise: 'Make the letter crisp, tighter, and single-page friendly without losing any key facts, dates, or requests.',
     expand: 'Expand with appropriate formal official context, justification, and polite government phrasing while keeping every original fact accurate.',
     polite: 'Adjust the tone to be highly respectful, courteous, and diplomatic while remaining formal.',
     strict: 'Adjust the tone to be firm, directive, and compliant-oriented as issued by a senior supervisory authority.',
-    'to-hindi': 'Translate accurately into formal Official Rajbhasha Hindi (Devanagari script) using authentic Indian Railways administrative vocabulary (e.g., कार्यालय आदेश, ज्ञापन, परिपत्र, पृष्ठांकन, यथोपरि, सक्षम प्राधिकारी, कृपया अवलोकनार्थ एवं अनुमोदनार्थ प्रस्तुत). Preserve structure, names, letter numbers, and HTML tags.',
-    'to-english': 'Translate accurately into crisp Official Indian Government English, preserving structure, names, letter numbers, and HTML tags.',
+    'to-hindi': 'Translate 100% accurately into formal Official Rajbhasha Hindi (Devanagari script) using authentic Indian Railways administrative vocabulary (e.g., कार्यालय आदेश, ज्ञापन, परिपत्र, पृष्ठांकन, यथोपरि, सक्षम प्राधिकारी, कृपया अवलोकनार्थ एवं अनुमोदनार्थ प्रस्तुत). Zero English sentences allowed. Preserve structure, names, letter numbers, and HTML tags.',
+    'to-english': 'Translate 100% accurately into crisp Official Indian Government English, preserving structure, names, letter numbers, and HTML tags.',
+    translate:
+      targetLang === 'Bilingual (Hindi + English)'
+        ? 'Convert into OFFICIAL RAJBASHA BILINGUAL format: Title, Subject, and EVERY paragraph in crisp Hindi (Devanagari) followed immediately by faithful official English. Preserve HTML tags.'
+        : `Translate 100% of this official government document STRICTLY into formal ${targetLang} using its NATIVE script (zero English sentences if ${targetLang} is non-English). Preserve HTML tags, names, numbers, and dates.`,
     custom: params.customInstruction?.trim() || 'Improve grammar, clarity, and official tone.',
   };
 
@@ -727,7 +808,7 @@ export async function refineOfficeLetterWithAI(params: {
   const prompt = `
 You are an expert Indian Railways Official Letter Editor.
 TASK: ${task}
-${params.language ? `Target language hint: ${params.language}.` : ''}
+${params.language ? `Target language: ${params.language}.` : ''}
 
 RULES:
 1. Return ONLY clean HTML (<p>, <b>, <i>, <u>, <br>, <ul>, <ol>, <li>, <table>). No markdown, no code fences, no commentary.
@@ -742,8 +823,21 @@ ${cleanInput}
   if (!aiRaw) {
     return { html: cleanInput, usedFallback: true };
   }
+  let cleaned = sanitizeLetterHtml(sanitizePublicLetterText(aiRaw));
+
+  const checkLang =
+    params.action === 'to-hindi' ? 'Hindi' : params.action === 'translate' ? targetLang : '';
+  if (checkLang && !matchesTargetScript(cleaned, checkLang)) {
+    const fixRaw = await callOfficeGemini(
+      `Convert this HTML strictly into ${checkLang} native script with zero English sentences. Return ONLY clean HTML:\n\n${cleaned}`
+    );
+    if (fixRaw) {
+      cleaned = sanitizeLetterHtml(sanitizePublicLetterText(fixRaw));
+    }
+  }
+
   return {
-    html: sanitizeLetterHtml(sanitizePublicLetterText(aiRaw)),
+    html: cleaned,
     usedFallback: false,
   };
 }

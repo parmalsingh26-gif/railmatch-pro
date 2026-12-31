@@ -55,10 +55,16 @@ import {
   buildPlainLetterText,
   downloadLetterDocx,
   downloadSearchableLetterPDF,
+  printVectorLetterA4,
 } from '../lib/letterPdfExport';
 import type { OfficeSubTab, WorkspaceId } from '../config/workspaces';
 import { OfficeNoteSheetPanel } from './office/OfficeNoteSheetPanel';
 import { DakRegisterPanel } from './office/DakRegisterPanel';
+import {
+  A4MarginRuler,
+  WordEditorRibbon,
+  WordStatusBar,
+} from './office/WordEditorRibbon';
 
 type StudioTab = OfficeSubTab;
 type FolderType = 'GEN' | 'IW' | 'OW';
@@ -438,6 +444,7 @@ export default function OfficeLetterStudio({
   const [exportingDocx, setExportingDocx] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
   const [isListening, setIsListening] = useState(false);
+  const [focusEditorMode, setFocusEditorMode] = useState(false);
   const [screenBreakYs, setScreenBreakYs] = useState<number[]>([]);
 
   // Modals
@@ -611,11 +618,16 @@ export default function OfficeLetterStudio({
 
   // Sync editable header/footer spans when values change externally
   useEffect(() => {
+    const isHindi = language === 'Hindi';
+    const noLabel = isHindi ? 'पत्रांक' : 'No';
+    const dtLabel = isHindi ? 'दिनांक' : 'Date';
+    const enclLabel = isHindi ? 'संलग्नक' : 'Encl';
+    const copyLabel = isHindi ? 'प्रतिलिपि' : 'Copy to';
     if (metaNoRef.current && document.activeElement !== metaNoRef.current) {
-      metaNoRef.current.textContent = letterNo ? `No: ${letterNo}` : 'No:';
+      metaNoRef.current.textContent = letterNo ? `${noLabel}: ${letterNo}` : `${noLabel}:`;
     }
     if (metaDateRef.current && document.activeElement !== metaDateRef.current) {
-      metaDateRef.current.textContent = displayDate ? `Date: ${displayDate}` : 'Date:';
+      metaDateRef.current.textContent = displayDate ? `${dtLabel}: ${displayDate}` : `${dtLabel}:`;
     }
     if (senderOutRef.current && document.activeElement !== senderOutRef.current) {
       senderOutRef.current.textContent = senderName.trim() ? senderName.trim().toUpperCase() : '';
@@ -625,19 +637,19 @@ export default function OfficeLetterStudio({
     }
     if (enclOutRef.current && document.activeElement !== enclOutRef.current) {
       enclOutRef.current.innerHTML = enclosures.trim()
-        ? `<b>Encl:</b> ${enclosures.trim().replace(/</g, '&lt;')}`
+        ? `<b>${enclLabel}:</b> ${enclosures.trim().replace(/</g, '&lt;')}`
         : prefs.showExtrasAlways
-          ? '<b>Encl:</b> '
+          ? `<b>${enclLabel}:</b> `
           : '';
     }
     if (copyOutRef.current && document.activeElement !== copyOutRef.current) {
       copyOutRef.current.innerHTML = copyTo.trim()
-        ? `<b>Copy to:</b> ${copyTo.trim().replace(/</g, '&lt;')}`
+        ? `<b>${copyLabel}:</b> ${copyTo.trim().replace(/</g, '&lt;')}`
         : prefs.showExtrasAlways
-          ? '<b>Copy to:</b> '
+          ? `<b>${copyLabel}:</b> `
           : '';
     }
-  }, [letterNo, displayDate, senderName, designation, enclosures, copyTo, prefs.showExtrasAlways, studioTab]);
+  }, [letterNo, displayDate, senderName, designation, enclosures, copyTo, language, prefs.showExtrasAlways, studioTab]);
 
   // Compute virtual page break markers for multi-page letters
   useLayoutEffect(() => {
@@ -703,7 +715,14 @@ export default function OfficeLetterStudio({
     }
   };
 
-  const applyFontSize = (pt: string) => {
+  const syncEditorState = () => {
+    if (!letterBodyRef.current) return;
+    const next = letterBodyRef.current.innerHTML;
+    lastSyncedHtmlRef.current = next;
+    setBodyHtml(next);
+  };
+
+  const applyFontSize = (pt: number) => {
     if (!pt) return;
     const sel = window.getSelection();
     if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return;
@@ -712,7 +731,145 @@ export default function OfficeLetterStudio({
     span.style.fontSize = `${pt}pt`;
     try {
       range.surroundContents(span);
-    } catch {}
+      syncEditorState();
+    } catch {
+      document.execCommand('insertHTML', false, `<span style="font-size:${pt}pt;">${sel.toString()}</span>`);
+      syncEditorState();
+    }
+  };
+
+  const applyBlockStyle = (style: 'normal' | 'heading' | 'subject' | 'indented') => {
+    letterBodyRef.current?.focus();
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return;
+    let node: Node | null = sel.anchorNode;
+    while (node && node !== letterBodyRef.current) {
+      if (node.nodeType === Node.ELEMENT_NODE && /^(P|DIV|LI|H1|H2|H3)$/i.test((node as HTMLElement).tagName)) {
+        break;
+      }
+      node = node.parentNode;
+    }
+    const el = node && node !== letterBodyRef.current ? (node as HTMLElement) : null;
+    if (!el) return;
+    if (style === 'normal') {
+      el.style.fontSize = '12pt';
+      el.style.fontWeight = '400';
+      el.style.textIndent = '0px';
+      el.style.textAlign = prefs.bodyTextAlign;
+    } else if (style === 'heading') {
+      el.style.fontSize = '14pt';
+      el.style.fontWeight = '700';
+      el.style.textIndent = '0px';
+      el.style.textAlign = 'center';
+    } else if (style === 'subject') {
+      el.style.fontSize = '12pt';
+      el.style.fontWeight = '700';
+      el.style.textIndent = '0px';
+      el.style.textAlign = 'left';
+    } else if (style === 'indented') {
+      el.style.fontSize = '12pt';
+      el.style.fontWeight = '400';
+      el.style.textIndent = '40px';
+      el.style.textAlign = 'justify';
+    }
+    syncEditorState();
+  };
+
+  const applyCaseTransform = (mode: 'upper' | 'lower' | 'title' | 'sentence') => {
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
+      toast.info('Select text inside the A4 sheet first to change case.');
+      return;
+    }
+    const txt = sel.toString();
+    let transformed = txt;
+    if (mode === 'upper') transformed = txt.toUpperCase();
+    else if (mode === 'lower') transformed = txt.toLowerCase();
+    else if (mode === 'title') {
+      transformed = txt.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
+    } else if (mode === 'sentence') {
+      transformed = txt.toLowerCase().replace(/(^\s*\w|[.!?]\s+\w)/g, (c) => c.toUpperCase());
+    }
+    document.execCommand('insertText', false, transformed);
+    syncEditorState();
+  };
+
+  const applyFirstLineIndent = () => {
+    letterBodyRef.current?.focus();
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return;
+    let node: Node | null = sel.anchorNode;
+    while (node && node !== letterBodyRef.current) {
+      if (node.nodeType === Node.ELEMENT_NODE && /^(P|DIV)$/i.test((node as HTMLElement).tagName)) {
+        const el = node as HTMLElement;
+        el.style.textIndent = el.style.textIndent && el.style.textIndent !== '0px' ? '0px' : '40px';
+        syncEditorState();
+        return;
+      }
+      node = node.parentNode;
+    }
+  };
+
+  const insertCustomTable = (r: number, c: number) => {
+    letterBodyRef.current?.focus();
+    let html = '<table style="width:100%;border-collapse:collapse;margin:8px 0;"><tbody>';
+    for (let i = 0; i < r; i++) {
+      html += '<tr>';
+      for (let j = 0; j < c; j++) {
+        html += `<td style="border:1px solid #222;padding:5px 7px;">${i === 0 ? `<b>Header ${j + 1}</b>` : '&nbsp;'}</td>`;
+      }
+      html += '</tr>';
+    }
+    html += '</tbody></table><p><br></p>';
+    document.execCommand('insertHTML', false, html);
+    syncEditorState();
+  };
+
+  const insertInlineText = (text: string) => {
+    letterBodyRef.current?.focus();
+    document.execCommand('insertText', false, text);
+    syncEditorState();
+  };
+
+  const countBodyMatches = (findStr: string): number => {
+    const q = findStr.trim();
+    if (!q || !letterBodyRef.current) return 0;
+    const text = letterBodyRef.current.innerText || letterBodyRef.current.textContent || '';
+    const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const m = text.match(new RegExp(escaped, 'gi'));
+    return m ? m.length : 0;
+  };
+
+  const handleFindReplace = (findStr: string, replaceStr: string, replaceAll: boolean): number => {
+    const q = findStr.trim();
+    if (!q || !letterBodyRef.current) return 0;
+    const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(escaped, replaceAll ? 'gi' : 'i');
+    let count = 0;
+    const walker = document.createTreeWalker(letterBodyRef.current, NodeFilter.SHOW_TEXT);
+    const nodes: Text[] = [];
+    let n: Node | null;
+    while ((n = walker.nextNode())) nodes.push(n as Text);
+    for (const textNode of nodes) {
+      const val = textNode.nodeValue || '';
+      if (!re.test(val)) continue;
+      if (replaceAll) {
+        const matches = val.match(new RegExp(escaped, 'gi'));
+        count += matches ? matches.length : 0;
+        textNode.nodeValue = val.replace(new RegExp(escaped, 'gi'), replaceStr);
+      } else {
+        textNode.nodeValue = val.replace(re, replaceStr);
+        count = 1;
+        break;
+      }
+    }
+    if (count > 0) {
+      syncEditorState();
+      toast.success(`Replaced ${count} occurrence${count === 1 ? '' : 's'}.`);
+    } else {
+      toast.info(`No matches found for "${q}".`);
+    }
+    return count;
   };
 
   const insertManualPageBreak = () => {
@@ -722,6 +879,7 @@ export default function OfficeLetterStudio({
       false,
       '<div class="psg-manual-page-break" contenteditable="false" data-page-break="1">&#8203;</div><p><br></p>'
     );
+    syncEditorState();
   };
 
   const insertTable = () => {
@@ -752,8 +910,24 @@ export default function OfficeLetterStudio({
       toast.error('Voice dictation is not supported in this browser.');
       return;
     }
+    const speechLangMap: Record<string, string> = {
+      Hindi: 'hi-IN',
+      'Bilingual (Hindi + English)': 'hi-IN',
+      Hinglish: 'hi-IN',
+      Bengali: 'bn-IN',
+      Gujarati: 'gu-IN',
+      Marathi: 'mr-IN',
+      Tamil: 'ta-IN',
+      Telugu: 'te-IN',
+      Kannada: 'kn-IN',
+      Malayalam: 'ml-IN',
+      Odia: 'or-IN',
+      Punjabi: 'pa-IN',
+      Urdu: 'ur-IN',
+      Sanskrit: 'hi-IN',
+    };
     const rec = new SR();
-    rec.lang = language === 'Hindi' || language === 'Bilingual (Hindi + English)' ? 'hi-IN' : 'en-IN';
+    rec.lang = speechLangMap[language] || 'en-IN';
     rec.interimResults = false;
     rec.onresult = (e: any) => {
       const spoken = e.results?.[0]?.[0]?.transcript || '';
@@ -764,7 +938,7 @@ export default function OfficeLetterStudio({
     recognitionRef.current = rec;
     rec.start();
     setIsListening(true);
-    toast.info('Listening… speak your letter points.');
+    toast.info(`Listening (${language})… speak your letter points.`);
   };
 
   const handleScanUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -823,9 +997,10 @@ export default function OfficeLetterStudio({
         ? `Write a comprehensive formal response filling approximately ${scanModal.pages} A4 pages.`
         : 'Keep the response crisp and standard length (approx 1 A4 page).';
 
+    const langInst = language !== 'English' ? `Write 100% strictly in ${language} native script.` : '';
     let prompt = '';
     if (action === 'reply') {
-      prompt = `Incoming official letter:\n---\n${src}\n---\nTASK: Draft a formal official Reply addressing every point respectfully. ${lenInst}`;
+      prompt = `Incoming official letter:\n---\n${src}\n---\nTASK: Draft a formal official Reply addressing every point respectfully. ${langInst} ${lenInst}`;
       if (scanModal.autoFillMeta) {
         if (scanModal.detectedSender && !receiverName) setReceiverName(scanModal.detectedSender);
         if (scanModal.detectedSubject && !subject) setSubject(`Reply: ${scanModal.detectedSubject}`);
@@ -837,20 +1012,20 @@ export default function OfficeLetterStudio({
       }
       setDocType('Letter');
     } else if (action === 'copy') {
-      prompt = `Source text:\n---\n${src}\n---\nTASK: Re-type this document cleanly same-to-same in proper official HTML formatting, fixing only obvious scan typos.`;
+      prompt = `Source text:\n---\n${src}\n---\nTASK: Re-type this document cleanly same-to-same in proper official HTML formatting, fixing only obvious scan typos. ${langInst}`;
       if (scanModal.autoFillMeta) {
         if (scanModal.detectedSubject) setSubject(scanModal.detectedSubject);
         if (scanModal.detectedReceiver) setReceiverName(scanModal.detectedReceiver);
         if (scanModal.detectedLetterNo) setLetterNo(scanModal.detectedLetterNo);
       }
     } else if (action === 'note') {
-      prompt = `Incoming letter:\n---\n${src}\n---\nTASK: Prepare a crisp official Office Note / Summary highlighting key facts, rules involved, and recommended action for the competent authority. ${lenInst}`;
+      prompt = `Incoming letter:\n---\n${src}\n---\nTASK: Prepare a crisp official Office Note / Summary highlighting key facts, rules involved, and recommended action for the competent authority. ${langInst} ${lenInst}`;
       setDocType('Note');
       if (scanModal.autoFillMeta && scanModal.detectedSubject && !subject) {
         setSubject(`Office Note: ${scanModal.detectedSubject}`);
       }
     } else {
-      prompt = `Source text:\n---\n${src}\n---\nTASK: ${scanModal.customInstr.trim() || 'Draft a formal response.'} ${lenInst}`;
+      prompt = `Source text:\n---\n${src}\n---\nTASK: ${scanModal.customInstr.trim() || 'Draft a formal response.'} ${langInst} ${lenInst}`;
     }
 
     setRoughPoints(prompt);
@@ -920,17 +1095,18 @@ export default function OfficeLetterStudio({
     }
   };
 
-  const handleRefine = async (action: string) => {
+  const handleRefine = async (action: string, targetLangOverride?: string) => {
     const html = getCurrentBodyHtml();
     if (!html || html === '<p><br></p>') {
       toast.error('Nothing to refine yet.');
       return;
     }
+    const targetLang = targetLangOverride || language;
     setRefining(action);
     try {
       const { ok, data } = await apiFetch('/api/office-letters/refine', {
         method: 'POST',
-        body: JSON.stringify({ html, action, language }),
+        body: JSON.stringify({ html, action, language: targetLang }),
       });
       if (!ok || !data?.success) {
         toast.error(data?.message || 'Could not refine document.');
@@ -938,7 +1114,16 @@ export default function OfficeLetterStudio({
       }
       lastSyncedHtmlRef.current = '';
       setBodyHtml(sanitizeClientHtml(data.result));
-      toast.success(data.usedFallback ? 'Refining temporarily busy — draft kept unchanged.' : 'Document updated!');
+      if (action === 'to-hindi') setLanguage('Hindi');
+      else if (action === 'to-english') setLanguage('English');
+      else if (action === 'translate' && targetLangOverride) setLanguage(targetLangOverride);
+      toast.success(
+        data.usedFallback
+          ? 'Refining temporarily busy — draft kept unchanged.'
+          : action === 'translate' || action === 'to-hindi' || action === 'to-english'
+            ? `Converted to ${action === 'to-hindi' ? 'Hindi' : action === 'to-english' ? 'English' : targetLang}!`
+            : 'Document updated!'
+      );
     } finally {
       setRefining(null);
     }
@@ -995,16 +1180,28 @@ export default function OfficeLetterStudio({
   };
 
   const handlePrintA4 = () => {
-    document.body.classList.add('printing-office-letter');
-    const cleanup = () => {
-      document.body.classList.remove('printing-office-letter');
-      window.removeEventListener('afterprint', cleanup);
-    };
-    window.addEventListener('afterprint', cleanup);
-    setTimeout(() => {
-      window.print();
-      setTimeout(cleanup, 1200);
-    }, 60);
+    printVectorLetterA4({
+      orgHeaderLines,
+      logoSrc,
+      watermarkSrc,
+      watermarkText,
+      watermarkOpacity: prefs.watermarkOpacity,
+      letterNo,
+      letterDate: displayDate,
+      bodyHtml: getCurrentBodyHtml(),
+      senderName,
+      designation,
+      enclosures,
+      copyTo,
+      language,
+      priority,
+      fontFamily: prefs.fontFamily,
+      lineSpacing,
+      bodyTextAlign: prefs.bodyTextAlign,
+      pageMargin: PRINT_PAGE_LAYOUT[prefs.pageMargin],
+      includePageBorder: prefs.pageBorder,
+      title: subject || docType || 'Official Letter',
+    });
   };
 
   const handleDownloadPdf = async () => {
@@ -1019,9 +1216,10 @@ export default function OfficeLetterStudio({
         quality: prefs.pdfQuality,
         scale: prefs.pdfScale,
         pageMargin: PRINT_PAGE_LAYOUT[prefs.pageMargin],
+        includePageBorder: prefs.pageBorder,
         fileName: `${safeName || 'official-letter'}.pdf`,
       });
-      toast.success('Searchable A4 PDF downloaded!');
+      toast.success('Clean Searchable A4 PDF downloaded (exact Ctrl+F + Hindi supported)!');
     } catch (err: any) {
       toast.error('PDF export failed: ' + (err?.message || 'Unknown error'));
     } finally {
@@ -1045,6 +1243,9 @@ export default function OfficeLetterStudio({
         designation,
         enclosures,
         copyTo,
+        language,
+        logoSrc,
+        priority,
         fontFamily: prefs.fontFamily,
         fileName: `${safeName || 'official-letter'}.docx`,
       });
@@ -1163,6 +1364,9 @@ export default function OfficeLetterStudio({
     setRoughPoints('');
     setEnclosures('');
     setCopyTo('');
+    setPriority('Normal');
+    setDueDate('');
+    setDispatchMode('eOffice');
     setCustomDocType('');
     setLetterNo(defaultLetterPrefix);
     const today = new Date();
@@ -1340,19 +1544,33 @@ export default function OfficeLetterStudio({
 
   const handleLogoFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
+    e.target.value = '';
     if (!f) return;
+    if (f.size > 5 * 1024 * 1024) {
+      toast.error('Please select a logo image smaller than 5 MB.');
+      return;
+    }
     const reader = new FileReader();
-    reader.onload = (ev) => setLogoSrc(String(ev.target?.result || ''));
+    reader.onload = (ev) => {
+      setLogoSrc(String(ev.target?.result || ''));
+      toast.success('Header logo added to A4 sheet, Vector PDF & Word!');
+    };
     reader.readAsDataURL(f);
   };
 
   const handleWmFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
+    e.target.value = '';
     if (!f) return;
+    if (f.size > 5 * 1024 * 1024) {
+      toast.error('Please select a watermark image smaller than 5 MB.');
+      return;
+    }
     const reader = new FileReader();
     reader.onload = (ev) => {
       setWatermarkSrc(String(ev.target?.result || ''));
       setWatermarkText('');
+      toast.success('Image watermark applied!');
     };
     reader.readAsDataURL(f);
   };
@@ -1390,6 +1608,21 @@ export default function OfficeLetterStudio({
     if (tplCategory === 'My Templates') return myTemplates;
     return systemTemplates.filter((t) => t.category === tplCategory);
   }, [tplCategory, systemTemplates, myTemplates]);
+
+  const docStats = useMemo(() => {
+    const tmp = typeof document !== 'undefined' ? document.createElement('div') : null;
+    let plain = '';
+    if (tmp) {
+      tmp.innerHTML = bodyHtml || '';
+      plain = (tmp.innerText || tmp.textContent || '').trim();
+    } else {
+      plain = String(bodyHtml || '').replace(/<[^>]+>/g, ' ').trim();
+    }
+    const words = plain ? plain.split(/\s+/).filter(Boolean).length : 0;
+    const chars = plain.length;
+    const paragraphs = plain ? plain.split(/\n+/).filter((p) => p.trim()).length : 0;
+    return { words, chars, paragraphs, pages: screenBreakYs.length + 1 };
+  }, [bodyHtml, screenBreakYs.length]);
 
   const marginObj = PRINT_PAGE_LAYOUT[prefs.pageMargin] || PRINT_PAGE_LAYOUT.Standard;
   const zoomFactor = Math.max(0.65, Math.min(1.25, prefs.previewZoom / 100));
@@ -1475,7 +1708,7 @@ export default function OfficeLetterStudio({
       {studioTab === 'draft' && (
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
           {/* LEFT COMPOSER PANEL */}
-          <div className="xl:col-span-5 glass-porcelain rounded-3xl p-4 sm:p-5 space-y-4 no-print border border-[#0A2E2E]/10 dark:border-white/10">
+          <div className={cn('xl:col-span-5 glass-porcelain rounded-3xl p-4 sm:p-5 space-y-4 no-print border border-[#0A2E2E]/10 dark:border-white/10', focusEditorMode && 'hidden')}>
             <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#0A2E2E]/10 dark:border-white/10">
               <div>
                 <h2 className="text-sm font-extrabold text-[#0A2E2E] dark:text-white">
@@ -1601,6 +1834,24 @@ export default function OfficeLetterStudio({
                 </select>
               </div>
             </div>
+
+            {/* Instant Translate Action Bar when non-English language is selected */}
+            {language !== 'English' && (
+              <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#E4F2ED]/80 dark:bg-teal-950/50 border border-[#0D6B5E]/20 text-[11px]">
+                <span className="font-semibold text-[#0A2E2E] dark:text-teal-200 truncate">
+                  Target: <b>{language}</b>
+                </span>
+                <button
+                  type="button"
+                  disabled={Boolean(refining)}
+                  onClick={() => handleRefine('translate', language)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0A2E2E] hover:bg-[#0D6B5E] text-white text-[10.5px] font-bold cursor-pointer disabled:opacity-50 shrink-0"
+                >
+                  {refining === 'translate' ? <Loader2 size={11} className="animate-spin" /> : <Wand2 size={11} />}
+                  Translate current A4 to {language === 'Bilingual (Hindi + English)' ? 'Bilingual' : language}
+                </button>
+              </div>
+            )}
 
             {/* Quick Template Chips */}
             {systemTemplates.length > 0 && (
@@ -1890,13 +2141,21 @@ export default function OfficeLetterStudio({
 
             {/* Optional Logo & Watermark Accordion */}
             <details className="rounded-xl bg-[#FBF8F3] dark:bg-white/5 border border-[#0A2E2E]/10 dark:border-white/10 p-2.5 text-xs">
-              <summary className="font-bold text-[#0A2E2E] dark:text-teal-200 cursor-pointer select-none">
-                Optional Logo &amp; Watermark
+              <summary className="font-bold text-[#0A2E2E] dark:text-teal-200 cursor-pointer select-none flex items-center justify-between">
+                <span>Optional Logo &amp; Watermark</span>
+                {(logoSrc || watermarkSrc || watermarkText) && (
+                  <span className="text-[10px] font-mono text-emerald-700 dark:text-emerald-300">Active</span>
+                )}
               </summary>
-              <div className="mt-2.5 space-y-2">
+              <div className="mt-2.5 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <label className="text-[11px] font-semibold">Header Logo:</label>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-2 min-w-0">
+                    {logoSrc && (
+                      <img src={logoSrc} alt="Logo" className="w-7 h-7 object-contain rounded border border-[#0A2E2E]/15 bg-white p-0.5 shrink-0" />
+                    )}
+                    <label className="text-[11px] font-semibold">Header Logo {logoSrc ? '(Added)' : ''}:</label>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
                     <label className="px-2.5 py-1 rounded-lg bg-white dark:bg-black/30 border border-[#0A2E2E]/15 text-[11px] font-bold cursor-pointer inline-flex items-center gap-1">
                       <Upload size={11} /> Upload
                       <input type="file" accept="image/*" onChange={handleLogoFile} className="hidden" />
@@ -1919,7 +2178,7 @@ export default function OfficeLetterStudio({
                     className="flex-1 px-2.5 py-1.5 rounded-lg text-[11px] bg-white dark:bg-black/30 border border-[#0A2E2E]/15 outline-none"
                   />
                   <label className="px-2 py-1.5 rounded-lg bg-white dark:bg-black/30 border border-[#0A2E2E]/15 text-[11px] font-bold cursor-pointer shrink-0">
-                    Img
+                    {watermarkSrc ? 'Change Img' : 'Img'}
                     <input type="file" accept="image/*" onChange={handleWmFile} className="hidden" />
                   </label>
                   {(watermarkSrc || watermarkText) && (
@@ -1932,6 +2191,21 @@ export default function OfficeLetterStudio({
                     </button>
                   )}
                 </div>
+                {(watermarkSrc || watermarkText) && (
+                  <div className="flex items-center gap-2 text-[10.5px]">
+                    <span className="font-semibold text-[#5C625F]">Opacity:</span>
+                    <input
+                      type="range"
+                      min={0.04}
+                      max={0.3}
+                      step={0.02}
+                      value={prefs.watermarkOpacity}
+                      onChange={(e) => setPrefs((p) => ({ ...p, watermarkOpacity: Number(e.target.value) }))}
+                      className="flex-1 accent-[#0D6B5E] cursor-pointer"
+                    />
+                    <span className="font-mono w-8 text-right">{Math.round(prefs.watermarkOpacity * 100)}%</span>
+                  </div>
+                )}
               </div>
             </details>
 
@@ -1965,7 +2239,7 @@ export default function OfficeLetterStudio({
           </div>
 
           {/* RIGHT LIVE A4 PAPER DESK */}
-          <div className="xl:col-span-7 space-y-3">
+          <div className={cn('space-y-3', focusEditorMode ? 'xl:col-span-12' : 'xl:col-span-7')}>
             {/* Smart Refine Bar */}
             <div className="glass-porcelain rounded-2xl p-2.5 flex flex-wrap items-center gap-1.5 no-print border border-[#0A2E2E]/10 dark:border-white/10">
               <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#0A2E2E] dark:text-teal-300 px-2">
@@ -1991,6 +2265,17 @@ export default function OfficeLetterStudio({
                   {btn.label}
                 </button>
               ))}
+              {language !== 'English' && language !== 'Hindi' && (
+                <button
+                  type="button"
+                  disabled={Boolean(refining)}
+                  onClick={() => handleRefine('translate', language)}
+                  className="px-2.5 py-1 rounded-lg bg-[#E4F2ED] hover:bg-[#d2e9e0] border border-[#0D6B5E]/25 text-[11px] font-bold text-[#0A2E2E] cursor-pointer disabled:opacity-50 inline-flex items-center gap-1"
+                >
+                  {refining === 'translate' && <Loader2 size={11} className="animate-spin" />}
+                  → {language === 'Bilingual (Hindi + English)' ? 'Bilingual' : language}
+                </button>
+              )}
               <button
                 type="button"
                 disabled={savingHistory}
@@ -2002,66 +2287,30 @@ export default function OfficeLetterStudio({
               </button>
             </div>
 
-            {/* Formatting Toolbar */}
-            <div className="glass-porcelain rounded-2xl px-3 py-2 flex flex-wrap items-center gap-1 no-print border border-[#0A2E2E]/10 dark:border-white/10">
-              <ToolBtn onClick={() => applyFormat('bold')} title="Bold"><Bold size={14} /></ToolBtn>
-              <ToolBtn onClick={() => applyFormat('italic')} title="Italic"><Italic size={14} /></ToolBtn>
-              <ToolBtn onClick={() => applyFormat('underline')} title="Underline"><Underline size={14} /></ToolBtn>
-              <span className="w-px h-5 bg-[#0A2E2E]/12 dark:bg-white/15 mx-1" />
-              <select
-                defaultValue=""
-                onChange={(e) => { applyFontSize(e.target.value); e.target.value = ''; }}
-                className="text-[11px] font-semibold bg-white dark:bg-black/30 border border-[#0A2E2E]/12 rounded-lg px-1.5 py-1"
-                title="Font Size"
-              >
-                <option value="">Size</option>
-                {[10, 11, 12, 13, 14, 16, 18].map((s) => <option key={s} value={s}>{s}pt</option>)}
-              </select>
-              <select
-                value={lineSpacing}
-                onChange={(e) => setLineSpacing(e.target.value)}
-                className="text-[11px] font-semibold bg-white dark:bg-black/30 border border-[#0A2E2E]/12 rounded-lg px-1.5 py-1"
-                title="Line Spacing"
-              >
-                <option value="1">1.0×</option>
-                <option value="1.15">1.15×</option>
-                <option value="1.25">1.25×</option>
-                <option value="1.5">1.5×</option>
-                <option value="2">2.0×</option>
-              </select>
-              <span className="w-px h-5 bg-[#0A2E2E]/12 dark:bg-white/15 mx-1" />
-              <ToolBtn onClick={() => applyFormat('justifyLeft')} title="Align Left"><AlignLeft size={14} /></ToolBtn>
-              <ToolBtn onClick={() => applyFormat('justifyCenter')} title="Center"><AlignCenter size={14} /></ToolBtn>
-              <ToolBtn onClick={() => applyFormat('justifyRight')} title="Right"><AlignRight size={14} /></ToolBtn>
-              <ToolBtn onClick={() => applyFormat('justifyFull')} title="Justify"><AlignJustify size={14} /></ToolBtn>
-              <ToolBtn onClick={() => applyFormat('insertUnorderedList')} title="Bullet List"><List size={14} /></ToolBtn>
-              <ToolBtn onClick={() => applyFormat('insertOrderedList')} title="Numbered List"><ListOrdered size={14} /></ToolBtn>
-              <span className="w-px h-5 bg-[#0A2E2E]/12 dark:bg-white/15 mx-1" />
-              <input
-                type="color"
-                title="Text Color"
-                onChange={(e) => applyFormat('foreColor', e.target.value)}
-                className="w-6 h-6 p-0 border-0 rounded cursor-pointer bg-transparent"
-              />
-              <ToolBtn onClick={() => applyFormat('hiliteColor', '#fff3a8')} title="Highlight"><Highlighter size={14} /></ToolBtn>
-              <ToolBtn onClick={insertTable} title="Insert Table"><TableIcon size={14} /></ToolBtn>
-              <ToolBtn onClick={insertManualPageBreak} title="Insert Page Break"><Scissors size={14} /></ToolBtn>
-              <ToolBtn onClick={() => applyFormat('undo')} title="Undo"><Undo2 size={14} /></ToolBtn>
-              <ToolBtn onClick={handleReset} title="Clear Page"><Eraser size={14} /></ToolBtn>
+            {/* MS WORD-GRADE FORMATTING RIBBON */}
+            <WordEditorRibbon
+              fontFamily={prefs.fontFamily}
+              onFontFamilyChange={(font) => setPrefs((p) => ({ ...p, fontFamily: font }))}
+              lineSpacing={lineSpacing}
+              onLineSpacingChange={setLineSpacing}
+              pageMargin={prefs.pageMargin}
+              onPageMarginChange={(m) => setPrefs((p) => ({ ...p, pageMargin: m }))}
+              onExec={applyFormat}
+              onFontSize={applyFontSize}
+              onBlockStyle={applyBlockStyle}
+              onCaseTransform={applyCaseTransform}
+              onToggleFirstLineIndent={applyFirstLineIndent}
+              onInsertTable={insertCustomTable}
+              onInsertText={insertInlineText}
+              onInsertPageBreak={insertManualPageBreak}
+              onClearPage={handleReset}
+              onFindReplace={handleFindReplace}
+              countMatches={countBodyMatches}
+              focusMode={focusEditorMode}
+              onToggleFocusMode={() => setFocusEditorMode((v) => !v)}
+            />
 
-              <div className="ml-auto flex items-center gap-1 text-[11px] font-mono text-[#5C625F] dark:text-[#98A29E]">
-                <select
-                  value={prefs.previewZoom}
-                  onChange={(e) => setPrefs((p) => ({ ...p, previewZoom: Number(e.target.value) }))}
-                  className="bg-white dark:bg-black/30 border border-[#0A2E2E]/12 rounded-lg px-1.5 py-0.5 text-[11px]"
-                  title="Preview Zoom"
-                >
-                  {[70, 80, 90, 95, 100, 110].map((z) => <option key={z} value={z}>{z}%</option>)}
-                </select>
-              </div>
-            </div>
-
-            {/* A4 DESK */}
+            {/* A4 DESK + MARGIN RULER */}
             <div className="office-page-desk overflow-x-auto custom-scrollbar">
               <div
                 className="office-print-scale mx-auto"
@@ -2072,6 +2321,7 @@ export default function OfficeLetterStudio({
                   marginBottom: zoomFactor < 1 ? `${-(1 - zoomFactor) * 260}px` : undefined,
                 }}
               >
+                <A4MarginRuler leftMm={marginObj.left} rightMm={marginObj.right} />
                 <div
                   ref={paperRef}
                   className="office-print-page"
@@ -2106,6 +2356,22 @@ export default function OfficeLetterStudio({
                   )}
                   {watermarkText && <div className="wm-text-layer">{watermarkText}</div>}
 
+                  {/* Official Priority Stamp */}
+                  {priority !== 'Normal' && (
+                    <div
+                      style={{
+                        textAlign: 'right',
+                        fontSize: '9.5pt',
+                        fontWeight: 800,
+                        letterSpacing: '0.08em',
+                        color: '#9f1239',
+                        marginBottom: '6px',
+                      }}
+                    >
+                      {priority.toUpperCase()}
+                    </div>
+                  )}
+
                   {/* Letterhead */}
                   {(logoSrc || orgHeaderLines.length > 0) && (
                     <div className="text-center mb-3 pb-2 border-b-2 border-[#0A2E2E]">
@@ -2135,7 +2401,7 @@ export default function OfficeLetterStudio({
                         contentEditable
                         suppressContentEditableWarning
                         onBlur={(e) => {
-                          const txt = (e.currentTarget.textContent || '').replace(/^No:\s*/i, '').trim();
+                          const txt = (e.currentTarget.textContent || '').replace(/^(No|पत्रांक):\s*/i, '').trim();
                           setLetterNo(txt);
                         }}
                         style={{ outline: 'none', minWidth: '45%' }}
@@ -2145,7 +2411,7 @@ export default function OfficeLetterStudio({
                         contentEditable
                         suppressContentEditableWarning
                         onBlur={(e) => {
-                          const txt = (e.currentTarget.textContent || '').replace(/^Date:\s*/i, '').trim();
+                          const txt = (e.currentTarget.textContent || '').replace(/^(Date|दिनांक):\s*/i, '').trim();
                           setDisplayDate(txt);
                         }}
                         style={{ outline: 'none', minWidth: '40%', textAlign: 'right' }}
@@ -2212,7 +2478,7 @@ export default function OfficeLetterStudio({
                         contentEditable
                         suppressContentEditableWarning
                         onBlur={(e) =>
-                          setEnclosures((e.currentTarget.textContent || '').replace(/^Encl:\s*/i, '').trim())
+                          setEnclosures((e.currentTarget.textContent || '').replace(/^(Encl|संलग्नक):\s*/i, '').trim())
                         }
                         style={{ outline: 'none', minHeight: '1em', marginBottom: '4px' }}
                       />
@@ -2221,7 +2487,7 @@ export default function OfficeLetterStudio({
                         contentEditable
                         suppressContentEditableWarning
                         onBlur={(e) =>
-                          setCopyTo((e.currentTarget.textContent || '').replace(/^Copy to:\s*/i, '').trim())
+                          setCopyTo((e.currentTarget.textContent || '').replace(/^(Copy to|प्रतिलिपि):\s*/i, '').trim())
                         }
                         style={{ outline: 'none', minHeight: '1em' }}
                       />
@@ -2231,6 +2497,17 @@ export default function OfficeLetterStudio({
               </div>
             </div>
 
+            {/* MS WORD STATUS BAR */}
+            <WordStatusBar
+              words={docStats.words}
+              chars={docStats.chars}
+              paragraphs={docStats.paragraphs}
+              pages={docStats.pages}
+              language={language}
+              zoom={prefs.previewZoom}
+              onZoomChange={(z) => setPrefs((p) => ({ ...p, previewZoom: z }))}
+            />
+
             {/* EXPORT & SHARE BAR */}
             <div className="glass-porcelain rounded-2xl p-3 flex flex-wrap items-center justify-center sm:justify-between gap-2 no-print border border-[#0A2E2E]/10 dark:border-white/10">
               <div className="flex flex-wrap gap-2">
@@ -2238,8 +2515,9 @@ export default function OfficeLetterStudio({
                   type="button"
                   onClick={handlePrintA4}
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0A2E2E] hover:bg-[#072222] text-[#FBF8F3] text-xs font-extrabold cursor-pointer shadow-sm"
+                  title="Save crisp native vector PDF or print in Hindi, English & all Indian languages"
                 >
-                  <Printer size={14} /> Print A4
+                  <Printer size={14} /> Print / Vector PDF (All Languages)
                 </button>
                 <button
                   type="button"

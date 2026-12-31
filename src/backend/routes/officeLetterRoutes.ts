@@ -56,6 +56,7 @@ const REFINE_ACTIONS = new Set<RefineAction>([
   'strict',
   'to-hindi',
   'to-english',
+  'translate',
   'custom',
 ]);
 
