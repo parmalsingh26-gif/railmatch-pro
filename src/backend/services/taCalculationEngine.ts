@@ -1828,6 +1828,49 @@ export interface RecomputableTaRow {
  * Also splits independent trips whenever employee returns to HQ (Test 10: 8h & 7h separate),
  * preserves pure halt rows (`200%`, `300%`, `Night Stay @ ...`), and never invents 23:59.
  */
+/**
+ * Canonical Indian Railways station code → city name map so short HQ codes
+ * like "BVP"/"BVC", "ADI", "BRC", "JP", "NDLS", "BCT" always match full station names
+ * when splitting independent round trips returning to Headquarters.
+ */
+const STATION_CODE_TO_CANONICAL: Record<string, string> = {
+  bvp: 'bhavnagar', bvc: 'bhavnagar', bvpt: 'bhavnagar', bvw: 'bhavnagar',
+  adi: 'ahmedabad', sbic: 'ahmedabad',
+  brc: 'vadodara', brcy: 'vadodara',
+  st: 'surat', udn: 'surat',
+  rjt: 'rajkot',
+  btd: 'botad',
+  jam: 'jamnagar', pbr: 'porbandar', vrl: 'veraval', gimb: 'gandhidham',
+  bct: 'mumbai', mmct: 'mumbai', bdts: 'mumbai', csmt: 'mumbai', cstm: 'mumbai',
+  dr: 'mumbai', ltt: 'mumbai', ccg: 'mumbai', ddr: 'mumbai', bvi: 'mumbai',
+  pune: 'pune', kyn: 'kalyan', sur: 'solapur', bsl: 'bhusaval', ngp: 'nagpur',
+  jp: 'jaipur', djp: 'jaipur', ggt: 'jaipur',
+  aii: 'ajmer', ju: 'jodhpur', bkn: 'bikaner',
+  udr: 'udaipur', udz: 'udaipur', cor: 'chittorgarh', swm: 'sawai madhopur',
+  kota: 'kota', dknt: 'kota',
+  ndls: 'delhi', dli: 'delhi', nzm: 'delhi', anvt: 'delhi', dee: 'delhi',
+  mtj: 'mathura', agc: 'agra', af: 'agra',
+  lko: 'lucknow', ljn: 'lucknow',
+  ald: 'prayagraj', pryj: 'prayagraj', cnb: 'kanpur', bsb: 'varanasi', gkp: 'gorakhpur',
+  mb: 'moradabad', bly: 'bareilly', ddn: 'dehradun', hw: 'haridwar',
+  cdg: 'chandigarh', umb: 'ambala', asr: 'amritsar', jat: 'jammu', ldh: 'ludhiana',
+  jhs: 'jhansi', vglj: 'jhansi', gwl: 'gwalior',
+  bpl: 'bhopal', rkmp: 'bhopal', hbj: 'bhopal', et: 'itarsi',
+  jbp: 'jabalpur', sta: 'satna', rte: 'ratlam', rtm: 'ratlam', ujn: 'ujjain', indb: 'indore',
+  pnbe: 'patna', rjpb: 'patna', dnr: 'patna',
+  ddu: 'mughalsarai', mgs: 'mughalsarai', gaya: 'gaya', bju: 'barauni',
+  dhn: 'dhanbad', rnc: 'ranchi', tata: 'tatanagar',
+  hwh: 'kolkata', sdah: 'kolkata', koaa: 'kolkata', shm: 'kolkata', src: 'kolkata',
+  grc: 'kolkata', kgp: 'kharagpur', asn: 'asansol', njp: 'new jalpaiguri',
+  ghy: 'guwahati', bbs: 'bhubaneswar', ctc: 'cuttack', puri: 'puri', vskp: 'visakhapatnam',
+  bsp: 'bilaspur', r: 'raipur', durg: 'durg',
+  bza: 'vijayawada', sc: 'hyderabad', hyb: 'hyderabad', kcg: 'hyderabad', tpty: 'tirupati',
+  mas: 'chennai', ms: 'chennai', tbm: 'chennai',
+  sbc: 'bengaluru', ypr: 'bengaluru', smvb: 'bengaluru', mys: 'mysuru', ubl: 'hubballi',
+  cbe: 'coimbatore', mdu: 'madurai', tpj: 'tiruchirappalli',
+  tvc: 'thiruvananthapuram', ers: 'ernakulam', ern: 'ernakulam', clt: 'kozhikode', maq: 'mangaluru',
+};
+
 export function recomputeTaBillFromTimestamps<T extends RecomputableTaRow>(
   rawRows: T[],
   profile?: { headquarter?: string; payLevel?: string },
@@ -1838,11 +1881,46 @@ export function recomputeTaBillFromTimestamps<T extends RecomputableTaRow>(
   const normalizeHqStation = (s?: string): string => {
     const raw = normStation(s);
     if (!raw || raw === '-') return '';
-    const cleaned = raw
-      .replace(/\b(?:hq|head\s*quarters?|headquarters|railway|workshop|jn|junction|station|stn)\b/gi, ' ')
+    // Check if parenthesized station code exists, e.g. "Bhavnagar (BVP)"
+    const parenCode = raw.match(/\(([a-z]{2,5})\)/i)?.[1]?.toLowerCase();
+    const withoutParen = raw.replace(/\([^)]*\)/g, ' ');
+    const cleaned = withoutParen
+      .replace(
+        /\b(?:hq|head\s*quarters?|headquarters|railway|workshop|jn|junction|station|stn|central|terminus|cantt|cantonment|city|town)\b/gi,
+        ' '
+      )
+      .replace(/[^a-z0-9\s]/gi, ' ')
       .replace(/\s+/g, ' ')
       .trim();
-    return cleaned || raw;
+    if (cleaned && STATION_CODE_TO_CANONICAL[cleaned]) {
+      return STATION_CODE_TO_CANONICAL[cleaned];
+    }
+    if (parenCode && STATION_CODE_TO_CANONICAL[parenCode]) {
+      return STATION_CODE_TO_CANONICAL[parenCode];
+    }
+    if (cleaned) return cleaned;
+    const rawCompact = raw.replace(/[^a-z0-9]/gi, '').toLowerCase();
+    return STATION_CODE_TO_CANONICAL[rawCompact] || raw;
+  };
+
+  const isStationMatchingHq = (
+    stationRaw: string | undefined,
+    hqCanon: string,
+    objectOfJourney?: string,
+    direction?: 'from' | 'to'
+  ): boolean => {
+    if (direction === 'to' && /\breturn(?:ed|ing)?\s+to\s+hq\b/i.test(String(objectOfJourney || ''))) {
+      return true;
+    }
+    if (!hqCanon) return false;
+    const st = normalizeHqStation(stationRaw);
+    if (!st) return false;
+    if (st === hqCanon) return true;
+    // Allow multi-word partial match (e.g. "bhavnagar terminus" vs "bhavnagar")
+    if (hqCanon.length >= 4 && st.length >= 4) {
+      if (st.startsWith(`${hqCanon} `) || hqCanon.startsWith(`${st} `)) return true;
+    }
+    return false;
   };
 
   let hqBase = normalizeHqStation(profile?.headquarter);
@@ -1866,15 +1944,40 @@ export function recomputeTaBillFromTimestamps<T extends RecomputableTaRow>(
     return { ...r, trainNo: cleanedTrain };
   });
 
-  const isPureHaltRow = (r: T) => {
-    const fromLow = String(r.from || '').toLowerCase();
+  const isConsolidatedHaltRow = (r: T) => {
     const pct = String(r.taPercentage || '');
-    const noTimes =
-      (!r.departureTime || r.departureTime === '-') &&
-      (!r.arrivalTime || r.arrivalTime === '-');
-    const haltPct = /\b(?:200|300|400|500|600)%/.test(pct);
-    const haltKw = /(night\s*stay|pure\s*halt|leave|\bcl\b|\bsick\b)/i.test(fromLow);
-    return (noTimes && (haltPct || haltKw)) || haltPct;
+    return /\b(?:200|300|400|500|600)%/.test(pct);
+  };
+
+  const rowCombinedText = (r: T) =>
+    `${String(r.from || '')} ${String(r.to || '')} ${String(r.objectOfJourney || '')}`;
+
+  const isWithin8KmRow = (r: T) =>
+    Boolean(r.within8Km) ||
+    /\b(?:within\s*8\s*km|under\s*8\s*km|<\s*8\s*km|8\s*km\s*rule|below\s*8\s*km)\b/i.test(rowCombinedText(r));
+
+  const isFreeBoardingRow = (r: T) =>
+    Boolean(r.freeBoarding) ||
+    /\bfree\s+boarding\b|\bboarding\s*(?:&|and)\s*lodging\b/i.test(rowCombinedText(r));
+
+  const isFreeLodgingRow = (r: T) =>
+    Boolean(r.freeLodging) ||
+    /\bfree\s+lodging\b|\bboarding\s*(?:&|and)\s*lodging\b/i.test(rowCombinedText(r));
+
+  const isLeaveRow = (r: T) => {
+    if (Boolean(r.onLeave)) return true;
+    const text = rowCombinedText(r);
+    return (
+      /\b(?:casual\s*leave|sick\s*leave|on\s*leave|leave\s*on\s*tour|cl\s+on\s+tour|rh\s+on\s+tour|lap\s+on\s+tour|lhap\s+on\s+tour)\b/i.test(text) ||
+      /\b(?:leave|\bcl\b|\brh\b|\bsick\b)\b/i.test(String(r.from || ''))
+    );
+  };
+
+  const isPureHaltRow = (r: T) => {
+    const depRaw = String(r.departureTime || '').trim();
+    const arrRaw = String(r.arrivalTime || '').trim();
+    const noTimes = (!depRaw || depRaw === '-') && (!arrRaw || arrRaw === '-');
+    return noTimes || isConsolidatedHaltRow(r);
   };
 
   interface TimedRow {
@@ -1902,11 +2005,12 @@ export function recomputeTaBillFromTimestamps<T extends RecomputableTaRow>(
         const rule = resolveTaRuleForDate(parsedDate.iso);
         const rate = rule && lvl ? rule.payLevelDailyRates[lvl] : undefined;
         if (rate !== undefined && Number.isFinite(pctNum)) {
-          const isLeave = /(leave|\bcl\b|\bsick\b)/i.test(String(r.from || ''));
+          const isZero = isLeaveRow(r) || isWithin8KmRow(r) || pctNum === 0;
           rows[idx] = {
             ...r,
             baseRate: rate,
-            amount: isLeave || pctNum === 0 ? 0 : round2(rate * (pctNum / 100)),
+            taPercentage: isZero ? '0%' : r.taPercentage,
+            amount: isZero ? 0 : round2(rate * (pctNum / 100)),
           };
         }
       }
@@ -1980,8 +2084,17 @@ export function recomputeTaBillFromTimestamps<T extends RecomputableTaRow>(
   // Sort chronologically so trip splitting is deterministic
   timed.sort((a, b) => a.depMin - b.depMin);
 
-  // If profile.headquarter was blank, auto-infer HQ from explicit "HQ/Headquarter" label or first departure station
-  if (!hqBase) {
+  // If profile.headquarter was blank OR does not appear in any timed row (unknown depot code),
+  // auto-infer HQ from explicit "HQ/Headquarter" label or matching first-from/last-to station.
+  const hqAppearsInTimed =
+    Boolean(hqBase) &&
+    timed.some(
+      (t) =>
+        isStationMatchingHq(t.row.from, hqBase) ||
+        isStationMatchingHq(t.row.to, hqBase)
+    );
+
+  if (!hqBase || !hqAppearsInTimed) {
     const explicitHqRow = timed.find(
       (t) => /\b(?:hq|head\s*quarters?)\b/i.test(String(t.row.from || '')) || /\b(?:hq|head\s*quarters?)\b/i.test(String(t.row.to || ''))
     );
@@ -1991,7 +2104,13 @@ export function recomputeTaBillFromTimestamps<T extends RecomputableTaRow>(
         : explicitHqRow.row.to;
       hqBase = normalizeHqStation(candidate);
     } else {
-      hqBase = normalizeHqStation(timed[0].row.from);
+      const firstFrom = normalizeHqStation(timed[0].row.from);
+      const lastTo = normalizeHqStation(timed[timed.length - 1].row.to);
+      if (firstFrom && (!hqBase || firstFrom === lastTo)) {
+        hqBase = firstFrom;
+      } else if (!hqBase) {
+        hqBase = firstFrom;
+      }
     }
   }
 
@@ -2005,8 +2124,8 @@ export function recomputeTaBillFromTimestamps<T extends RecomputableTaRow>(
       continue;
     }
     const prev = curTrip[curTrip.length - 1];
-    const prevToHq = Boolean(hqBase && normalizeHqStation(prev.row.to) === hqBase);
-    const curFromHq = Boolean(hqBase && normalizeHqStation(t.row.from) === hqBase);
+    const prevToHq = isStationMatchingHq(prev.row.to, hqBase, prev.row.objectOfJourney, 'to');
+    const curFromHq = isStationMatchingHq(t.row.from, hqBase, t.row.objectOfJourney, 'from');
     if (!t.isSplitEnd && (prevToHq || curFromHq)) {
       trips.push(curTrip);
       curTrip = [t];
@@ -2049,10 +2168,10 @@ export function recomputeTaBillFromTimestamps<T extends RecomputableTaRow>(
       };
       const rowsOnDay = trip.filter((tr) => tr.arrDateIso === seg.dateIso || tr.depDateIso === seg.dateIso);
       const activeRows = rowsOnDay.length > 0 ? rowsOnDay : trip;
-      prevMeta.within8Km = prevMeta.within8Km && activeRows.every((x) => Boolean(x.row.within8Km));
-      prevMeta.onLeave = prevMeta.onLeave && activeRows.every((x) => Boolean(x.row.onLeave || x.row.isPrivate));
-      prevMeta.freeBoarding = prevMeta.freeBoarding || activeRows.some((x) => Boolean(x.row.freeBoarding));
-      prevMeta.freeLodging = prevMeta.freeLodging || activeRows.some((x) => Boolean(x.row.freeLodging));
+      prevMeta.within8Km = prevMeta.within8Km && activeRows.every((x) => isWithin8KmRow(x.row));
+      prevMeta.onLeave = prevMeta.onLeave && activeRows.every((x) => isLeaveRow(x.row) || Boolean(x.row.isPrivate));
+      prevMeta.freeBoarding = prevMeta.freeBoarding || activeRows.some((x) => isFreeBoardingRow(x.row));
+      prevMeta.freeLodging = prevMeta.freeLodging || activeRows.some((x) => isFreeLodgingRow(x.row));
       const endingOnDay = trip.filter((tr) => tr.arrDateIso === seg.dateIso);
       if (endingOnDay.length > 0) {
         prevMeta.lastRowIdx = endingOnDay[endingOnDay.length - 1].idx;
@@ -2074,13 +2193,65 @@ export function recomputeTaBillFromTimestamps<T extends RecomputableTaRow>(
     };
   }
 
+  // Track which row indices have already been assigned a calendar day's DA so overnight legs
+  // (e.g. dep 13/01 18:00 -> arr 14/01 02:30) NEVER overwrite one day's DA with another day's DA.
+  const assignedRowIndices = new Set<number>();
+
   for (const [dateIso, intervals] of dayIntervals.entries()) {
     const meta = dayMeta.get(dateIso);
     if (!meta) continue;
-    const hasPureHaltOnDate = Array.from(untouchedHaltIndices).some(
+    const haltIndicesOnDate = Array.from(untouchedHaltIndices).filter(
       (hi) => parseIndiaDate(rows[hi].date)?.iso === dateIso
     );
-    if (hasPureHaltOnDate) continue;
+    const hasConsolidatedOrLeave = haltIndicesOnDate.some(
+      (hi) => isConsolidatedHaltRow(rows[hi]) || isLeaveRow(rows[hi])
+    );
+    if (hasConsolidatedOrLeave) continue;
+
+    // Candidate timed row owned by THIS calendar date (not yet claimed by another date):
+    // Prefer same-day timed legs (depDate === dateIso && arrDate === dateIso),
+    // then legs arriving on dateIso, then legs departing on dateIso.
+    const sameDayLegs = timed.filter(
+      (tr) => tr.depDateIso === dateIso && tr.arrDateIso === dateIso && !assignedRowIndices.has(tr.idx)
+    );
+    const arrOnDayLegs = timed.filter(
+      (tr) => tr.arrDateIso === dateIso && !assignedRowIndices.has(tr.idx)
+    );
+    const depOnDayLegs = timed.filter(
+      (tr) => tr.depDateIso === dateIso && !assignedRowIndices.has(tr.idx)
+    );
+
+    const hasSameDayOrFreeArrLeg = sameDayLegs.length > 0 || (arrOnDayLegs.length > 0 && haltIndicesOnDate.length === 0);
+
+    // If a pure halt row sits on a date with NO same-day timed leg (e.g. 03/01, 07-10/01,
+    // or 14/01 where only an overnight train from 13/01 arrived at 02:30), KEEP the halt row's DA!
+    if (haltIndicesOnDate.length > 0 && sameDayLegs.length === 0) {
+      // Zero only extra duplicate halt rows on the exact same date (keep the first halt row).
+      haltIndicesOnDate.slice(1).forEach((hi) => {
+        rows[hi] = { ...rows[hi], absenceHours: 0, taPercentage: '0%', amount: 0 };
+      });
+      assignedRowIndices.add(haltIndicesOnDate[0]);
+      continue;
+    }
+
+    // If a single-day redundant no-time halt row sits on the SAME date as a same-day timed leg
+    // (e.g. 02/01/2027 Ahmedabad -> Ahmedabad 100% AND 02/01/2027 Ahmedabad -> Vadodara 100%),
+    // zero out the redundant halt row so the date is NEVER double-counted as ₹1,250!
+    if (haltIndicesOnDate.length > 0 && sameDayLegs.length > 0) {
+      for (const hi of haltIndicesOnDate) {
+        rows[hi] = { ...rows[hi], absenceHours: 0, taPercentage: '0%', amount: 0 };
+      }
+    }
+
+    let targetIdx = meta.lastRowIdx;
+    if (assignedRowIndices.has(targetIdx)) {
+      const freePick =
+        sameDayLegs[sameDayLegs.length - 1] ||
+        (hasSameDayOrFreeArrLeg ? arrOnDayLegs[arrOnDayLegs.length - 1] : undefined) ||
+        depOnDayLegs[depOnDayLegs.length - 1];
+      if (!freePick) continue;
+      targetIdx = freePick.idx;
+    }
 
     const eligibleMin = unionMinutes(intervals);
     const da = calculateDailyAllowance({
@@ -2093,10 +2264,11 @@ export function recomputeTaBillFromTimestamps<T extends RecomputableTaRow>(
       freeLodging: meta.freeLodging,
     });
 
-    const targetRow = rows[meta.lastRowIdx];
+    const targetRow = rows[targetIdx];
     if (!targetRow) continue;
+    assignedRowIndices.add(targetIdx);
     if (da.status === 'VERIFIED' && da.amount !== null && da.percentage !== null) {
-      rows[meta.lastRowIdx] = {
+      rows[targetIdx] = {
         ...targetRow,
         absenceHours: round2(eligibleMin / 60),
         baseRate: da.baseRate ?? targetRow.baseRate,
@@ -2104,7 +2276,7 @@ export function recomputeTaBillFromTimestamps<T extends RecomputableTaRow>(
         amount: da.amount,
       };
     } else {
-      rows[meta.lastRowIdx] = {
+      rows[targetIdx] = {
         ...targetRow,
         absenceHours: round2(eligibleMin / 60),
         taPercentage: 'VERIFY',

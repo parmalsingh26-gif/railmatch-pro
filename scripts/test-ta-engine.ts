@@ -11,6 +11,7 @@ import {
   calculateDailyAllowance,
   evaluateJourneyTimeline,
   numberToWords,
+  recomputeTaBillFromTimestamps,
   validateBillMonthAlignment,
   validateContingencyItems,
 } from '../src/backend/services/taCalculationEngine';
@@ -452,6 +453,89 @@ async function runTests() {
         unmapped.status === 'RULE_VERIFICATION_REQUIRED' && unmapped.amount === null,
       'TEST O: Percentage slabs (30/70/100%, RBE 35/2024 vs 103/2017) & RULE VERIFICATION REQUIRED fallback',
       `30%=${s30.amount}, 70%=${s70.amount}, 100%=${s100.amount}, 2015=${oldDate.status}`
+    );
+  }
+
+  // TEST P — 15-day multi-tour with short HQ code ('bvp' vs 'Bhavnagar') + same-day halt dedup (exact ₹7,937.50)
+  {
+    const raw15Days = [
+      { date: '01/01/2027', arrivalDate: '02/01/2027', trainNo: '19218', departureTime: '20:00', arrivalTime: '01:30', from: 'Bhavnagar', to: 'Ahmedabad', objectOfJourney: 'Workshop Inspection at Ahmedabad' },
+      // Redundant single-day no-time halt row on 02/01/2027 (must NOT double-count!)
+      { date: '02/01/2027', trainNo: '-', departureTime: '-', arrivalTime: '-', from: 'Ahmedabad', to: 'Ahmedabad', taPercentage: '100%', amount: 625, objectOfJourney: 'Workshop Inspection at Ahmedabad' },
+      { date: '02/01/2027', arrivalDate: '02/01/2027', trainNo: '12934', departureTime: '14:00', arrivalTime: '15:45', from: 'Ahmedabad', to: 'Vadodara', objectOfJourney: 'Divisional Coaching Review at Vadodara' },
+      { date: '03/01/2027', trainNo: '-', departureTime: '-', arrivalTime: '-', from: 'Night Stay @ Vadodara', to: '-', taPercentage: '100%', amount: 625, objectOfJourney: 'Divisional Coaching Review at Vadodara' },
+      { date: '04/01/2027', arrivalDate: '04/01/2027', trainNo: '19217', departureTime: '05:30', arrivalTime: '10:30', from: 'Vadodara', to: 'Bhavnagar', objectOfJourney: 'Return to HQ' },
+      { date: '05/01/2027', arrivalDate: '05/01/2027', trainNo: '19204', departureTime: '07:00', arrivalTime: '09:00', from: 'Bhavnagar', to: 'Botad', objectOfJourney: 'Signal & Track Inspection' },
+      { date: '05/01/2027', arrivalDate: '05/01/2027', trainNo: '19203', departureTime: '12:00', arrivalTime: '14:00', from: 'Botad', to: 'Bhavnagar', objectOfJourney: 'Signal & Track Inspection' },
+      { date: '06/01/2027', arrivalDate: '06/01/2027', trainNo: '12972', departureTime: '08:00', arrivalTime: '21:30', from: 'Bhavnagar', to: 'Mumbai Central', objectOfJourney: 'Western Railway HQ Zonal Audit' },
+      { date: '07/01/2027', trainNo: '-', departureTime: '-', arrivalTime: '-', from: 'Night Stay @ Mumbai Central', to: '-', taPercentage: '100%', amount: 625, objectOfJourney: 'Zonal Audit duty' },
+      { date: '08/01/2027', trainNo: '-', departureTime: '-', arrivalTime: '-', from: 'Night Stay @ Mumbai Central', to: '-', taPercentage: '100%', amount: 625, objectOfJourney: 'Zonal Audit duty' },
+      { date: '09/01/2027', trainNo: '-', departureTime: '-', arrivalTime: '-', from: 'Night Stay @ Mumbai Central', to: '-', taPercentage: '100%', amount: 625, objectOfJourney: 'Zonal Audit duty' },
+      { date: '10/01/2027', trainNo: '-', departureTime: '-', arrivalTime: '-', from: 'Night Stay @ Mumbai Central', to: '-', taPercentage: '100%', amount: 625, objectOfJourney: 'Zonal Audit duty' },
+      { date: '11/01/2027', arrivalDate: '11/01/2027', trainNo: '12971', departureTime: '00:15', arrivalTime: '13:30', from: 'Mumbai Central', to: 'Bhavnagar', objectOfJourney: 'Return to HQ after Zonal Audit' },
+      { date: '12/01/2027', arrivalDate: '12/01/2027', trainNo: '19209', departureTime: '15:30', arrivalTime: '20:30', from: 'Bhavnagar', to: 'Rajkot', objectOfJourney: 'Depot Stores Verification at Rajkot' },
+      { date: '13/01/2027', arrivalDate: '14/01/2027', trainNo: '22960', departureTime: '18:00', arrivalTime: '02:30', from: 'Rajkot', to: 'Surat', objectOfJourney: 'Joint Safety Meeting at Surat' },
+      { date: '14/01/2027', trainNo: '-', departureTime: '-', arrivalTime: '-', from: 'Night Stay @ Surat', to: '-', taPercentage: '100%', amount: 625, objectOfJourney: 'Joint safety meeting and inspection at Surat Depot' },
+      { date: '15/01/2027', arrivalDate: '15/01/2027', trainNo: '19201', departureTime: '00:30', arrivalTime: '05:15', from: 'Surat', to: 'Bhavnagar', objectOfJourney: 'Return to HQ' },
+    ];
+    const recomputed = recomputeTaBillFromTimestamps(raw15Days, { headquarter: 'bvp', payLevel: 'Level 2' });
+    const contRows = [
+      { date: '02/01/2027', particulars: 'Auto-rickshaw from Ahmedabad station to Workshop', km: 8, rate: 15, amount: 120 },
+      { date: '06/01/2027', particulars: 'Taxi from Mumbai Central station to Churchgate WR HQ', km: 6, rate: 30, amount: 180 },
+      { date: '08/01/2027', particulars: 'Photocopy and binding of Zonal Audit Report', amount: 150 },
+      { date: '14/01/2027', particulars: 'Auto-rickshaw from Surat station to Depot Office and back', km: 10, rate: 15, amount: 150 },
+      { date: '14/01/2027', particulars: 'Official registered postage', amount: 60 },
+    ];
+    const summary = calculateAuthoritativeBillSummary({
+      profile: { payLevel: 'Level 2', monthYear: '2027-01' },
+      taRows: recomputed,
+      contingencyRows: contRows,
+    });
+    const sumForDate = (d: string) =>
+      recomputed.filter((r) => r.date === d).reduce((s, r) => s + Number(r.amount || 0), 0);
+
+    assert(
+      sumForDate('01/01/2027') === 187.5 &&
+        sumForDate('02/01/2027') === 625 &&
+        sumForDate('03/01/2027') === 625 &&
+        sumForDate('04/01/2027') === 437.5 &&
+        sumForDate('05/01/2027') === 437.5 &&
+        sumForDate('06/01/2027') === 625 &&
+        sumForDate('07/01/2027') === 625 &&
+        sumForDate('08/01/2027') === 625 &&
+        sumForDate('09/01/2027') === 625 &&
+        sumForDate('10/01/2027') === 625 &&
+        sumForDate('11/01/2027') === 625 &&
+        sumForDate('12/01/2027') === 437.5 &&
+        sumForDate('13/01/2027') === 625 &&
+        sumForDate('14/01/2027') === 625 &&
+        sumForDate('15/01/2027') === 187.5 &&
+        summary.taTotal === 7937.5 &&
+        summary.contingencyTotal === 660 &&
+        summary.grossEligibleTotal === 8597.5,
+      "TEST P: 15-day multi-tour with short HQ code ('bvp') + same-day halt dedup (exact ₹7,937.50 TA + ₹660 Cont.)",
+      `ta=${summary.taTotal}, cont=${summary.contingencyTotal}, gross=${summary.grossEligibleTotal}, d02=${sumForDate('02/01/2027')}, d04=${sumForDate('04/01/2027')}, d05=${sumForDate('05/01/2027')}, d12=${sumForDate('12/01/2027')}`
+    );
+  }
+
+  // TEST Q — Text-based 8 KM rule, Casual Leave on tour, Free B&L / Free Lodging inference
+  {
+    const rows = recomputeTaBillFromTimestamps(
+      [
+        { date: '05/03/2027', arrivalDate: '05/03/2027', trainNo: '-', departureTime: '09:00', arrivalTime: '17:00', from: 'Bhavnagar', to: 'Bhavnagar Para', objectOfJourney: 'Local inspection within 8km rule' },
+        { date: '15/03/2027', arrivalDate: '15/03/2027', trainNo: '-', departureTime: '-', arrivalTime: '-', from: 'Night Stay @ Udaipur', to: '-', taPercentage: '25%', amount: 156.25, objectOfJourney: 'ZRTI Training (Free Boarding & Lodging)' },
+        { date: '17/03/2027', arrivalDate: '17/03/2027', trainNo: '-', departureTime: '-', arrivalTime: '-', from: 'Night Stay @ Udaipur', to: '-', taPercentage: '50%', amount: 312.5, objectOfJourney: 'Official duty (Free Lodging Only)' },
+        { date: '18/03/2027', arrivalDate: '18/03/2027', trainNo: '-', departureTime: '-', arrivalTime: '-', from: 'Night Stay @ Udaipur', to: '-', taPercentage: '100%', amount: 625, objectOfJourney: 'Casual Leave on tour' },
+      ],
+      { headquarter: 'BVP', payLevel: 'Level 2' }
+    );
+    assert(
+      rows[0].taPercentage === '0%' && rows[0].amount === 0 &&
+        rows[1].amount === 156.25 &&
+        rows[2].amount === 312.5 &&
+        rows[3].taPercentage === '0%' && rows[3].amount === 0,
+      'TEST Q: Text-inferred 8km rule (0%), Free B&L (25%), Free Lodging (50%), Casual Leave on tour (0%)',
+      rows.map((r) => `${r.date}=${r.taPercentage}/₹${r.amount}`).join(', ')
     );
   }
 
