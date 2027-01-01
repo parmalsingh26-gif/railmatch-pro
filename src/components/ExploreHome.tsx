@@ -25,6 +25,8 @@ import {
   MessageCircle,
   Copy,
   FileCheck2,
+  Calculator,
+  FileSignature,
 } from 'lucide-react';
 import { useUser } from '../context/UserContext';
 import { apiFetch } from '../lib/api';
@@ -125,6 +127,23 @@ export default function ExploreHome({
   });
 
   const resultsRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+        return;
+      }
+      e.preventDefault();
+      setSearchMode('smart');
+      setTimeout(() => searchInputRef.current?.focus(), 0);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   useEffect(() => {
     apiFetch('/api/stats').then(({ ok, data }) => {
@@ -541,6 +560,7 @@ export default function ExploreHome({
                 <div className="flex-1 flex items-center gap-2.5 px-3 min-w-0">
                   <Search size={19} className="text-[#0D6B5E] dark:text-teal-400 shrink-0" />
                   <input
+                    ref={searchInputRef}
                     type="text"
                     value={queryInput}
                     onChange={(e) => setQueryInput(e.target.value)}
@@ -616,6 +636,34 @@ export default function ExploreHome({
             <StatTile value={stats.verifiedUsers} label="Verified Profiles" />
             <StatTile value={stats.zonesCovered || 18} label="Railway Zones" />
             <StatTile value={70} suffix="+" label="Divisions" />
+          </div>
+
+          {/* Cross-Suite Employee Tools Quick Strip */}
+          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+            <span className="font-mono text-[10px] font-bold uppercase tracking-widest text-[#5C625F] dark:text-[#98A29E] mr-0.5">
+              Employee Tools
+            </span>
+            <button
+              type="button"
+              onClick={() => onNavigate('ta-studio')}
+              className="glass-chip inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11.5px] font-bold text-[#9A3F16] dark:text-amber-300 hover:border-[#C85A26]/40 transition-colors cursor-pointer"
+            >
+              <Calculator size={13} /> TA &amp; Contingency Bill
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('office-letters')}
+              className="glass-chip inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11.5px] font-bold text-[#1E3A5F] dark:text-sky-300 hover:border-[#1E3A5F]/40 transition-colors cursor-pointer"
+            >
+              <FileSignature size={13} /> Office Letters &amp; Dak
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('forms')}
+              className="glass-chip inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11.5px] font-bold text-[#0D6B5E] dark:text-teal-300 hover:border-[#0D6B5E]/40 transition-colors cursor-pointer"
+            >
+              <FileCheck2 size={13} /> Annexure-A / NOC PDF
+            </button>
           </div>
         </div>
 

@@ -1631,6 +1631,26 @@ export default function OfficeLetterStudio({
   const hasSig = Boolean(senderName.trim() || designation.trim());
   const hasExtras = Boolean(enclosures.trim() || copyTo.trim());
 
+  const shortcutsRef = useRef({ handleSaveToHistory, handlePrintA4, studioTab });
+  shortcutsRef.current = { handleSaveToHistory, handlePrintA4, studioTab };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (shortcutsRef.current.studioTab !== 'draft') return;
+      if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+      const key = e.key.toLowerCase();
+      if (key === 's') {
+        e.preventDefault();
+        shortcutsRef.current.handleSaveToHistory('Final');
+      } else if (key === 'p') {
+        e.preventDefault();
+        shortcutsRef.current.handlePrintA4();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   return (
     <div className="space-y-6">
       {/* STUDIO HEADER (Warm Ivory × Obsidian Pine) */}
@@ -2209,6 +2229,43 @@ export default function OfficeLetterStudio({
               </div>
             </details>
 
+            {/* Draft Readiness Pills */}
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[10px] font-bold">
+              <span
+                className={cn(
+                  'inline-flex items-center gap-1 px-2 py-0.5 rounded-full border',
+                  orgHeaderLines.length > 0
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800/60'
+                    : 'bg-slate-100 text-slate-500 border-slate-200 dark:bg-white/5 dark:text-slate-400 dark:border-white/10'
+                )}
+              >
+                <CheckCircle2 size={10} /> Letterhead
+              </span>
+              <span
+                className={cn(
+                  'inline-flex items-center gap-1 px-2 py-0.5 rounded-full border',
+                  subject.trim().length > 0
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800/60'
+                    : 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/60'
+                )}
+              >
+                <CheckCircle2 size={10} /> Subject
+              </span>
+              <span
+                className={cn(
+                  'inline-flex items-center gap-1 px-2 py-0.5 rounded-full border',
+                  senderName.trim().length > 0
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800/60'
+                    : 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/60'
+                )}
+              >
+                <CheckCircle2 size={10} /> Signatory
+              </span>
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border bg-[#E4F2ED] text-[#0A2E2E] border-[#0D6B5E]/20 dark:bg-teal-950/50 dark:text-teal-200 dark:border-teal-700/40">
+                {language}
+              </span>
+            </div>
+
             {/* Primary CTA */}
             <div className="flex gap-2 pt-1">
               <button
@@ -2276,11 +2333,14 @@ export default function OfficeLetterStudio({
                   → {language === 'Bilingual (Hindi + English)' ? 'Bilingual' : language}
                 </button>
               )}
+              <span className="ml-auto hidden md:inline text-[10px] font-mono text-[#5C625F] dark:text-[#98A29E] mr-1">
+                Ctrl+S Save · Ctrl+P Print
+              </span>
               <button
                 type="button"
                 disabled={savingHistory}
                 onClick={() => handleSaveToHistory('Final')}
-                className="ml-auto inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-[#C85A26] hover:opacity-90 text-white text-[11px] font-extrabold cursor-pointer"
+                className="ml-auto md:ml-0 inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-[#C85A26] hover:opacity-90 text-white text-[11px] font-extrabold cursor-pointer"
               >
                 {savingHistory ? <Loader2 size={11} className="animate-spin" /> : <Save size={12} />}
                 Save Edits

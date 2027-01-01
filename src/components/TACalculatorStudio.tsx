@@ -26,6 +26,7 @@ import {
   Mic,
   MicOff,
   Bookmark,
+  Copy,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useUser } from '../context/UserContext';
@@ -33,6 +34,10 @@ import { apiFetch, getAuthToken } from '../lib/api';
 import { cn } from '../lib/cn';
 import type { TaSubTab, WorkspaceId } from '../config/workspaces';
 import { TAMonthlyCalendar } from './ta/TAMonthlyCalendar';
+import {
+  TAOfficialSheetPreview,
+  TAPreCalculateReviewCard,
+} from './ta/TABillPreviewPanel';
 
 type StudioTab = TaSubTab;
 type BillFormat = 'GA31' | 'WR';
@@ -247,6 +252,7 @@ export default function TACalculatorStudio({
   const [serverSummary, setServerSummary] = useState<any>(null);
   const [warningsConfirmed, setWarningsConfirmed] = useState(false);
   const [hasPreview, setHasPreview] = useState(false);
+  const [step4View, setStep4View] = useState<'edit' | 'sheet'>('edit');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // History state
@@ -294,6 +300,7 @@ export default function TACalculatorStudio({
     setServerSummary(null);
     setWarningsConfirmed(false);
     setHasPreview(false);
+    setStep4View('edit');
     setProfile((p) => ({ ...p, manualDetails: '' }));
     localStorage.removeItem(DRAFT_KEY);
     setStep(1);
@@ -690,6 +697,29 @@ export default function TACalculatorStudio({
     a.click();
     URL.revokeObjectURL(url);
     toast.success('CSV downloaded!');
+  };
+
+  const handleCopyClaimSummary = async () => {
+    const fmt = (n: number) =>
+      `₹${Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    const lines = [
+      `IRMutual TA & Contingency Summary (${profile.billFormatPreference === 'WR' ? 'Western Railway' : 'G.A. 31'})`,
+      `Employee: ${profile.employeeName || '—'} | HQ: ${profile.headquarter || '—'}`,
+      `Pay Level: ${profile.payLevel} (₹${baseRate}/day) | Month: ${profile.monthYear || '—'}`,
+      `TA Claim (${taRows.length} rows): ${fmt(taTotal)}`,
+      `Contingency (${contRows.length} rows): ${fmt(contTotal)}`,
+      `Gross Total: ${fmt(grossTotal)}`,
+      ...(totalDeductions > 0 ? [`Less Advance/Paid: ${fmt(totalDeductions)}`] : []),
+      recoveryAmount > 0
+        ? `Recovery Due: ${fmt(recoveryAmount)}`
+        : `Net Payable: ${fmt(netPayable)} (${netWords})`,
+    ];
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      toast.success('Claim summary copied for WhatsApp / Clerk!');
+    } catch {
+      toast.error('Clipboard permission denied. Please copy manually.');
+    }
   };
 
   const handleHistoryDownload = async (bill: HistoryItem, format: 'xlsx' | 'pdf' | 'zip') => {
@@ -1182,11 +1212,50 @@ export default function TACalculatorStudio({
                   </div>
                 </div>
 
-                {hasPreview && (
+                {!hasPreview ? (
+                  <TAPreCalculateReviewCard
+                    profile={profile}
+                    docs={docs}
+                    baseRate={baseRate}
+                    generating={generating}
+                    onEditStep={(s) => setStep(s)}
+                    onLoadSample={() => {
+                      setField('manualDetails', SAMPLE_JOURNEY);
+                      toast.success('Sample journey loaded! Click Calculate TA & Contingency.');
+                    }}
+                    onCalculate={handleExtractAI}
+                    onBuildManual={handleBuildManually}
+                  />
+                ) : (
                   <div className="space-y-5">
-                    {/* Export Buttons Bar */}
+                    {/* Export Buttons Bar + Edit/Sheet Preview Toggle */}
                     <div className="flex flex-wrap items-center gap-2 p-3.5 rounded-2xl bg-[#F7F2EA] dark:bg-white/[0.04] border border-[#0A2E2E]/10">
-                      <span className="text-xs font-bold text-[#0A2E2E] dark:text-teal-200 mr-auto">Export Official Bill:</span>
+                      <div className="inline-flex rounded-xl bg-white dark:bg-black/30 p-0.5 border border-[#0A2E2E]/12 mr-auto">
+                        <button
+                          type="button"
+                          onClick={() => setStep4View('edit')}
+                          className={cn(
+                            'px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors',
+                            step4View === 'edit'
+                              ? 'bg-[#0A2E2E] text-white'
+                              : 'text-[#5C625F] hover:text-[#0A2E2E] dark:text-slate-300'
+                          )}
+                        >
+                          Edit Rows
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setStep4View('sheet')}
+                          className={cn(
+                            'px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors',
+                            step4View === 'sheet'
+                              ? 'bg-[#0A2E2E] text-white'
+                              : 'text-[#5C625F] hover:text-[#0A2E2E] dark:text-slate-300'
+                          )}
+                        >
+                          Official Sheet Preview
+                        </button>
+                      </div>
                       <button
                         type="button"
                         disabled={Boolean(downloading)}
@@ -1218,8 +1287,35 @@ export default function TACalculatorStudio({
                       >
                         <Download size={13} /> CSV
                       </button>
+                      <button
+                        type="button"
+                        onClick={handleCopyClaimSummary}
+                        className="glass-chip inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-[#0D6B5E] dark:text-teal-300 cursor-pointer"
+                        title="Copy summary for WhatsApp or Dealing Clerk"
+                      >
+                        <Copy size={13} /> Copy Summary
+                      </button>
                     </div>
 
+                    {step4View === 'sheet' && (
+                      <TAOfficialSheetPreview
+                        profile={profile}
+                        taRows={taRows}
+                        contRows={contRows}
+                        taTotal={taTotal}
+                        contTotal={contTotal}
+                        grossTotal={grossTotal}
+                        totalDeductions={totalDeductions}
+                        netPayable={netPayable}
+                        recoveryAmount={recoveryAmount}
+                        taWords={taWords}
+                        contWords={contWords}
+                        netWords={netWords}
+                      />
+                    )}
+
+                    {step4View === 'edit' && (
+                    <>
                     {/* Editable TA Bill Table */}
                     <div className="rounded-2xl border border-[#0A2E2E]/12 dark:border-white/10 overflow-hidden bg-white dark:bg-[#0f1616]">
                       <div className="px-4 py-2.5 bg-[#0A2E2E] text-white flex items-center justify-between gap-2 flex-wrap">
@@ -1348,6 +1444,8 @@ export default function TACalculatorStudio({
                         </table>
                       </div>
                     </div>
+                    </>
+                    )}
 
                     {/* Rule Metadata & Validation Panel */}
                     <div className="rounded-2xl border border-[#0A2E2E]/12 dark:border-white/10 bg-[#FBF8F3] dark:bg-white/[0.03] p-4 space-y-3">
@@ -1494,7 +1592,7 @@ export default function TACalculatorStudio({
                   onClick={() => setStep((s) => Math.min(4, s + 1))}
                   className="px-5 py-2.5 rounded-xl bg-[#0A2E2E] hover:bg-[#0D6B5E] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
                 >
-                  Next Step <ChevronRight size={14} />
+                  {step === 3 ? 'Review & Calculate' : 'Next Step'} <ChevronRight size={14} />
                 </button>
               )}
             </div>
